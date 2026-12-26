@@ -119,6 +119,10 @@ new ResizeObserver(paint).observe(canvas);
 const share=document.querySelector("#share");
 share.onclick=async()=>{
   const link=new URL(share.dataset.url || location.href, location.origin);
+  if(slot){
+    if(!validTime()){change.scrollIntoView({block:"center"});return}
+    link.searchParams.set("at",slot.value);
+  }
   if(mode==="stars")link.searchParams.set("night",document.querySelector("[data-night]").dataset.night);
   try{
     if(navigator.share) return await navigator.share({title:document.title,url:link.href});
@@ -136,59 +140,95 @@ share.onclick=async()=>{
 
 const saved=document.querySelector("#saved"), book=document.querySelector("#book");
 const slot=document.querySelector("#slot"), save=document.querySelector("#save");
-const removePlan=document.querySelector("#remove"), change=document.querySelector("#change");
-const links=[...book.querySelectorAll("a[data-plan]")];
+const change=document.querySelector("#change"), better=document.querySelector("#better");
+const links=[...document.querySelector("#destinations").content.querySelectorAll("a")];
 const storageKey="bamjari.plan";
-function refreshPlan(){
-  let plan, link;
+const best=slot && [...slot.options].find(o=>o.defaultSelected);
+function readPlans(){
   try{
-    plan=JSON.parse(localStorage.getItem(storageKey));
-    link=links.find(a=>a.dataset.plan===plan?.id);
-    if(!link || !/^\d{4}-\d\d-\d\dT(19|2[0-3])$/.test(plan.time) ||
-       !Number.isInteger(plan.cloud) || plan.cloud<0 || plan.cloud>100) link=null;
-  }catch{ link=null; }
-  for(const a of links)a.hidden=a!==link;
-  saved.classList.toggle("marked",!!link);
-  removePlan.hidden=!link;
-  document.querySelector("#saved-time").textContent=link ?
-    plan.time.slice(0,10)+" "+plan.time.slice(-2)+"시 · 저장 당시 구름 "+plan.cloud+"%" : "저장한 촬영 계획이 없어요.";
-  if(!slot)return;
-  save.textContent=link?"바꿔 저장":"시간 저장";
-  change.textContent="";
-  if(!link || plan.id!==slot.dataset.plan)return;
-  const option=[...slot.options].find(o=>o.value===plan.time);
-  if(!option){
-    change.textContent="저장한 시각이 지났거나 비교할 예보가 없어요.";
-    return;
-  }
-  slot.value=plan.time;
-  change.textContent="저장한 "+option.textContent.split(" · ")[0]+" · 구름 "+plan.cloud+"% → 현재 예보 "+option.dataset.cloud+"%";
+    const value=JSON.parse(localStorage.getItem(storageKey));
+    // Older versions stored a single plan.
+    return (Array.isArray(value)?value:[value]).filter(p=>links.some(a=>a.dataset.plan===p?.id) &&
+      /^\d{4}-\d\d-\d\dT(19|2[0-3])$/.test(p.time) && Number.isInteger(p.cloud) && p.cloud>=0 && p.cloud<=100);
+  }catch{return []}
 }
-function writePlan(plan){
+function renderBook(){
+  const plans=readPlans(), list=document.querySelector("#plans");
+  saved.classList.toggle("marked",!!plans.length);
+  list.textContent=plans.length?"":"저장한 촬영 계획이 없어요.";
+  for(const plan of plans){
+    const row=document.createElement("section"), info=document.createElement("p"), remove=document.createElement("button");
+    const link=links.find(a=>a.dataset.plan===plan.id).cloneNode(true);
+    link.href=link.href.split("#")[0]+"&at="+plan.time+"#time";
+    link.onclick=()=>{
+      book.close();
+      if(slot && slot.dataset.plan===plan.id && [...slot.options].some(o=>o.value===plan.time)){
+        slot.value=plan.time;
+        compareTime();
+      }
+    };
+    info.textContent=plan.time.replace("T"," ")+"시 · 저장 당시 구름 "+plan.cloud+"%";
+    remove.textContent="약속 삭제";
+    remove.setAttribute("aria-label",info.textContent+" "+link.textContent+" 삭제");
+    remove.onclick=()=>writePlan(plan,true);
+    row.append(link,info,remove);
+    list.append(row);
+  }
+}
+function validTime(){
+  if(Date.parse(slot.value+":00:00+09:00")>Date.now())return true;
+  change.textContent="지난 시각이에요. 새로고침해서 예보를 확인하세요.";
+  return false;
+}
+let missingTime=false;
+function compareTime(){
+  const option=slot.selectedOptions[0];
+  const plan=readPlans().find(p=>p.id===slot.dataset.plan && p.time===slot.value);
+  const shared=new URL(location.href).searchParams.get("at");
+  const current=Number(option.dataset.cloud);
+  change.textContent=plan?"저장한 "+option.textContent.split(" · ")[0]+" · 구름 "+plan.cloud+"% → 현재 예보 "+current+"%":
+    shared===slot.value?"링크에서 연 약속 · "+shared.replace("T"," ")+"시 (한국 시간)":"";
+  if(missingTime && option===best)change.textContent="약속 시각이 지났거나 예보가 없어요. 다른 시간을 골라 주세요.";
+  save.textContent=plan?"예보 갱신":"시간 저장";
+  better.hidden=Number(best.dataset.cloud)>=current || Date.parse(best.value+":00:00+09:00")<=Date.now();
+  better.textContent=best.textContent+"로 변경";
+}
+function writePlan(plan,remove){
+  const plans=readPlans().filter(p=>p.id!==plan.id || p.time!==plan.time);
+  if(!remove)plans.unshift(plan);
   try{
-    if(plan)localStorage.setItem(storageKey,JSON.stringify(plan));
+    if(plans.length)localStorage.setItem(storageKey,JSON.stringify(plans));
     else localStorage.removeItem(storageKey);
   }catch{
-    document.querySelector("#notice").textContent="브라우저 저장 공간을 사용할 수 없어요.";
     book.close();
+    document.querySelector("#notice").textContent="브라우저 저장 공간을 사용할 수 없어요.";
     return;
   }
-  refreshPlan();
-  if(plan)book.showModal();
+  if(!remove)missingTime=false;
+  refreshPlans();
+  if(!remove)book.showModal();
 }
-for(const a of links)a.onclick=()=>book.close();
 saved.hidden=false;
-saved.onclick=()=>{refreshPlan();book.showModal()};
-removePlan.onclick=()=>{writePlan(null);book.close()};
+saved.onclick=()=>{renderBook();book.showModal()};
 if(slot){
   slot.parentElement.hidden=false;
+  document.querySelector("#invite").onclick=()=>share.click();
+  slot.onchange=()=>{missingTime=false;compareTime()};
+  better.onclick=()=>{slot.value=best.value;compareTime()};
   save.onclick=()=>{
-    if(Date.parse(slot.value+":00:00+09:00")<=Date.now()){
-      change.textContent="지난 시각이에요. 새로고침해서 예보를 확인하세요.";
-      return;
-    }
-    writePlan({id:slot.dataset.plan,time:slot.value,cloud:Number(slot.selectedOptions[0].dataset.cloud)});
+    if(validTime())writePlan({id:slot.dataset.plan,time:slot.value,cloud:Number(slot.selectedOptions[0].dataset.cloud)});
   };
+  const times=new Set([...slot.options].map(o=>o.value));
+  const plans=readPlans().filter(p=>p.id===slot.dataset.plan);
+  const at=new URL(location.href).searchParams.get("at") ?? plans.find(p=>times.has(p.time))?.time;
+  if(times.has(at))slot.value=at;
+  else missingTime=at!==undefined || plans.length>0;
 }
-window.addEventListener("pageshow",refreshPlan);
-window.addEventListener("storage",e=>{if(!e.key || e.key===storageKey)refreshPlan()});
+function refreshPlans(){
+  renderBook();
+  if(slot)compareTime();
+}
+window.addEventListener("pageshow",refreshPlans);
+window.addEventListener("storage",e=>{
+  if(!e.key || e.key===storageKey)refreshPlans();
+});

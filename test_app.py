@@ -280,13 +280,25 @@ def test_park_comparison(client, monkeypatch):
     monkeypatch.setattr(app, "fetch", Mock(return_value=payload))
     for path in ("/", "/place/wall?view=tower", "/place/tower"):
         page = client.get(path).text
-        assert "N서울타워 언급 2건" in page.split('id="plan"')[1].split('class="actions"')[0] and "../bad" not in page
+        assert "N서울타워 언급 2건" in page and "../bad" not in page
+        assert "타워나 DDP를 꼽은 답변 2건" in page and "낙산공원은 2건, <strong>성곽길은 0건" in page
         assert "낙산공원은 2건, 별도 항목인 성곽길은 0건" in page
-        assert "<th>N서울타워</th><th>낙산공원</th><th>성곽길</th>" in page
+        assert "<th>N서울타워</th><th>DDP</th><th>낙산공원</th><th>성곽길</th>" in page.replace("<wbr>", "")
         assert '<td class="found">언급</td><td class="found">언급</td><td>없음</td>' in page
         assert '<td>없음</td><td>없음</td><td class="found">언급</td>' in page
     for path in ("/place/ddp", "/place/wall?view=ddp"):
         assert "낙산공원은 1건, 별도 항목인 성곽길은 0건" in client.get(path).text
+
+
+    payload["responses"][0]["entities"].append(dict(id=wall, role="answer"))
+    app.cache.clear()
+    assert "낙산공원은 2건, <strong>성곽길은 1건" in client.get("/place/tower?view=wall").text
+    assert "타워나 DDP" not in client.get("/place/tower?view=eung").text
+    payload["responses"][0]["entities"].pop()
+    payload["responses"].pop()
+    payload["entities"].append(dict(id=wall, name="성곽길"))
+    app.cache.clear()
+    assert "타워나 DDP" not in client.get("/place/tower?view=wall").text
 
 
 def test_forecast_display(clock, monkeypatch):
@@ -349,6 +361,7 @@ def test_future_plan_slots(client, monkeypatch, clock):
     assert 'value="2026-12-26T23"' not in page and 'value="2026-12-27T19"' not in page
     monkeypatch.setattr(app, "forecast", lambda *args: (rows, now, True))
     assert 'id="slot"' not in client.get("/").text
+    assert "공유한 시각의 예보를 확인할 수 없어요" in client.get("/?at=2026-12-27T20").text
 
 
 def test_prior_backoff(client, clock):
@@ -380,22 +393,64 @@ def test_saved_plan_browser(client, monkeypatch, clock):
             page.route("**/*", serve)
             page.clock.set_fixed_time(clock.at)
             url = "https://example.test/place/tower?view=wall"
+            page.add_init_script("Object.defineProperty(navigator,'share',{value:data=>window.shared=data.url})")
             page.goto(url)
+            page.evaluate("""localStorage.setItem("bamjari.plan",JSON.stringify({id:"tower-eung",time:"2026-12-27T21",cloud:11}))""")
             page.select_option("#slot", "2026-12-27T20")
             page.click("#save")
-            link = page.locator("#book a:visible")
+            assert page.locator("#book a:visible").count() == 2
+            link = page.locator("#book a:visible").first
             assert link.get_attribute("data-plan") == "tower-wall"
-            assert link.get_attribute("href") == "/place/tower?view=wall#time"
+            assert link.get_attribute("href") == "/place/tower?view=wall&at=2026-12-27T20#time"
             link.click()
-            assert not page.is_visible("#book") and page.url == url + "#time"
+            page.wait_for_url(url + "&at=2026-12-27T20#time")
+            assert not page.is_visible("#book")
+            page.click("#saved")
+            page.locator("#book a").first.click()
+            assert not page.is_visible("#book")
             values[1] = 33
             page.reload()
             assert page.input_value("#slot") == "2026-12-27T20"
             assert "구름 8% → 현재 예보 33%" in page.inner_text("#change")
             assert "내일 19시(1%)" in page.inner_text("#time")
+            page.click("#better")
+            assert page.input_value("#slot") == "2026-12-27T19"
+            page.click("#invite")
+            shared = page.evaluate("window.shared")
+            assert shared == url + "&at=2026-12-27T19"
+            page.goto(shared)
+            assert page.input_value("#slot") == "2026-12-27T19"
+            assert "링크에서 연 약속" in page.inner_text("#change")
+            page.click("#save")
+            assert page.locator("#plans section").count() == 3
+            page.locator("#plans button").first.click()
+            assert page.locator("#plans section").count() == 2
+            page.click("#book form button")
+            page.goto(url + "&at=bad")
+            assert "다른 시간" in page.inner_text("#change")
+            page.goto(url)
+            assert page.input_value("#slot") == "2026-12-27T20"
+            page.select_option("#slot", "2026-12-27T22")
+            assert page.inner_text("#save") == "시간 저장" and not page.inner_text("#change")
+            page.goto("https://example.test/stars")
+            page.go_back()
+            assert page.input_value("#slot") == "2026-12-27T22"
+            assert page.inner_text("#save") == "시간 저장" and not page.inner_text("#change")
+            page.evaluate("""() => {
+                const plans = JSON.parse(localStorage.getItem("bamjari.plan"));
+                plans.unshift({...plans[0],time:"2026-12-26T19"});
+                localStorage.setItem("bamjari.plan", JSON.stringify(plans));
+                dispatchEvent(new StorageEvent("storage", {key:"bamjari.plan"}));
+            }""")
+            assert page.locator("#plans section").count() == 3
+            page.goto(url)
+            assert page.input_value("#slot") == "2026-12-27T20"
+            page.clock.set_fixed_time(clock.at + timedelta(hours=20))
+            page.select_option("#slot", "2026-12-27T21")
+            assert page.is_hidden("#better")
             page.clock.set_fixed_time(clock.at + timedelta(days=1))
             page.click("#save")
             assert "지난 시각" in page.inner_text("#change")
-            assert page.evaluate("JSON.parse(localStorage.getItem('bamjari.plan')).cloud") == 8
+            assert page.evaluate("JSON.parse(localStorage.getItem('bamjari.plan'))[0].cloud") == 8
         finally:
             browser.close()

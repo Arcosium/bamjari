@@ -216,6 +216,13 @@ def index(place=None, section=None):
         if feature not in choices:
             abort(404)
         spot = focus if reverse else feature
+        # 두 명소를 모두 꼽은 답변도 분모에서 한 번만 센다.
+        route = None
+        if spot == "wall" and data and data.get("rows") and all(data["counts"].get(k) for k in ("tower", "ddp", "wall")):
+            rows = [items for _, items in data["rows"] if items & {"tower", "ddp"}]
+            route = dict(total=len(rows), together=sum("wall" in items for items in rows),
+                         park=sum("park" in items for items in rows) if "park" in data["counts"] else None)
+        ctx.update(route=route)
         days, updated, stale = forecast(now, spot)
         slots = [(day, hour, cloud) for day, values, _ in days for hour, cloud in enumerate(values, 19)
                  if cloud is not None and not stale and (day > now.date() or hour > now.hour)]

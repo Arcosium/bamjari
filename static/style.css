@@ -53,13 +53,13 @@ input{display:block;width:100%;font:inherit;padding:10px;margin:8px 0}
 [data-mode=city] .picker{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px 0}
 [data-mode=city] .options{margin:0}
 [data-mode=city] .picker .heading{gap:24px}
-.discovery{display:grid;grid-template-columns:1fr 1fr;gap:5%;padding:30px 0 18px;border-top:1px solid var(--line)}
+.discovery{display:grid;grid-template-columns:1fr 1fr;column-gap:5%;grid-template-rows:auto 1fr;padding:24px 0 18px;border-top:1px solid var(--line)}
 .discovery h2{font-size:clamp(26px,2.3vw,34px);margin:6px 0 14px}
 .lead>p:not(.tag){max-width:40ch;line-height:1.55}
 .actions,.weather-links{display:flex;align-items:center;gap:22px}
-.actions{margin:18px 0 2px}
-.actions .go{background:#ff976d;border:none;color:#241810;padding:0 24px}
-.actions .go:hover{background:#ffb390}
+.actions{margin:14px 0 2px}
+.actions .go{padding:0 20px}
+.actions .go:hover{background:var(--ink)}
 .weather th,.weather td{text-align:center;padding:10px 0;font-size:1rem}
 .weather th:first-child{text-align:left}
 .weather thead,.weather-links,caption{color:var(--muted)}
@@ -71,7 +71,7 @@ input{display:block;width:100%;font:inherit;padding:10px;margin:8px 0}
 .proof .muted,caption{padding:10px 0;text-align:left}
 .proof:not([open])>:not(summary){display:none}
 .alternate{display:inline-flex;align-items:center;min-height:44px;text-decoration:underline;text-underline-offset:5px;font-size:.95rem}
-.alternate+.actions{margin-top:4px}
+.evidence{grid-column:1}
 .found{font-weight:bold;color:var(--accent)}
 #plan{scroll-margin-top:16px}
 [hidden]{display:none!important}
@@ -82,10 +82,21 @@ header,.vista{--ink:white;--muted:#c4d1db;--accent:#ffa37c;background:#0a1722;co
 .sheet{position:relative;margin-top:-34px;padding:4px 4% 36px;background:white;border-radius:25px 25px 0 0}
 .station{font-size:.91rem;color:var(--muted);font-weight:bold}
 .lead .tag{margin-bottom:6px}
-.weather{border-left:1px solid var(--line);padding-left:9%}
+.weather{grid-area:1/2/3/3;border-left:1px solid var(--line);padding-left:9%}
 .actions{gap:18px}
 .actions .go{flex:1}
-.schedule{display:flex;gap:8px;margin:12px 0}
+.schedule{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.schedule select{grid-column:1/-1}
+#invite{background:#ff976d;color:#241810;font-weight:bold;border-radius:10px}
+#invite:hover{background:#ffb390}
+#better{font-size:.94rem;color:var(--accent);text-decoration:underline;font-weight:bold}
+.walk{display:flex;align-items:center;gap:10px;margin:10px 0 14px;font-size:.94rem}
+.walk span{display:flex;align-items:center;gap:7px;flex:1;font-size:.83rem;color:var(--muted)}
+.walk span:before,.walk span:after{content:"";flex:1;border-top:2px dotted #b05937}
+.lead strong{color:var(--accent)}
+#plans section{border-top:1px solid var(--line);padding-top:6px}
+#plans p{font-size:.9rem}
+#plans button{color:var(--accent);text-decoration:underline}
 select{background:#eff4f7;color:var(--ink);font:inherit;border:1px solid #738c97;border-radius:10px;min-width:0;flex:1;padding:12px 8px;font-weight:bold}
 #save{background:var(--ink);color:white;font-weight:bold;border-radius:10px;padding:0 16px}
 #save:hover{background:#315568}
@@ -101,16 +112,15 @@ select{background:#eff4f7;color:var(--ink);font:inherit;border:1px solid #738c97
 dialog{background:white;border-radius:20px;padding:22px;border:0;color:var(--ink)}
 dialog::backdrop{background:#071827a6}
 #book a{display:block;color:var(--accent);font-weight:bold;padding:14px 0;text-decoration:underline;text-underline-offset:4px}
-#saved-time{margin-top:14px}
+#plans{margin:8px 0}
 #book .muted{border-top:1px solid var(--line);padding:12px 0}
-#remove{color:var(--accent);text-decoration:underline}
 #notice:not(:empty){background:#102632;color:white;box-shadow:0 4px 15px #0e30463b}
 footer{background:#e6eef3}
 @media(max-width:960px){
 .top nav{gap:16px}
 [data-mode=city] .picker{display:block}
 [data-mode=city] .options{margin-top:6px}
-.discovery{gap:4%}
+.discovery{column-gap:4%}
 .weather{padding-left:6%}
 }
 @media(max-width:760px){
@@ -122,28 +132,36 @@ body{font-size:16px;background:white}
 .top nav{order:3;width:100%;justify-content:space-between;gap:8px;font-size:.93rem}
 .top nav a{flex:1;min-height:42px}
 #saved,#share{font-size:.91rem}
-.hero,[data-mode=city] .hero{padding:4px 0 47px}
-h1,[data-mode=city] h1{font-size:clamp(31px,8.6vw,48px);line-height:1.14;margin:2px 0 8px}
+.hero{padding:4px 0 47px}
+[data-mode=city] .hero{padding:0 0 36px}
+h1{font-size:clamp(31px,8.6vw,48px);line-height:1.14;margin:2px 0 8px}
+[data-mode=city] h1{font-size:clamp(28px,7.8vw,40px);margin:0 0 4px}
 .hero p{font-size:.86rem;max-width:64%}
 .hero .credit{min-height:36px}
 [data-mode=city] .hero p:first-child{max-width:100%;font-size:.82rem}
 .sheet{width:100%;padding:5px 5% 20px;border-radius:24px 24px 0 0;margin-top:-24px}
-.picker,[data-mode=city] .picker{padding:5px 0 16px}
+.picker{padding:5px 0 16px}
+[data-mode=city] .picker{padding:0 0 10px}
 h2{font-size:1.16rem}
 h3{font-size:1.28rem}
 .heading,[data-mode=city] .picker .heading{gap:4px;flex-wrap:wrap}
 .heading span,.swap,.tag,.credit,.muted,.notes,footer,.station,.weekly .credit,.weekly .muted{font-size:.88rem}
 .options,[data-mode=city] .options{gap:6px;margin-top:2px;flex-wrap:wrap}
 .options a{flex:1;min-width:72px;padding:7px 4px;font-size:.91rem;text-align:center;line-height:1.4;align-self:stretch;min-height:46px}
-.discovery{grid-template-columns:100%;gap:8px;padding:12px 0 8px}
+.discovery{display:flex;flex-direction:column;gap:8px;padding:12px 0 8px}
 .discovery h2{font-size:1.65rem;margin:5px 0 8px}
-.actions{margin-top:10px}
-.weather{border:0;border-block:1px solid var(--line);padding:14px 0 0}
-.weather h2{font-size:1.35rem;margin-bottom:0}
+.actions{margin-top:8px}
+.evidence{order:3}
+.weather{border:0;border-block:1px solid var(--line);padding:9px 0 0}
+.weather h2{font-size:1.25rem;margin:0}
+.walk{font-size:.89rem;gap:6px;margin:6px 0 10px}
+.weather>.tag{margin-bottom:2px}
+
+.proof th:first-child{width:30%}
 .schedule{margin:8px 0}
 .weather th,.weather td{font-size:.91rem}
 select{background:#eff4f7}
-.proof table{font-size:.84rem}
+.proof table{font-size:.84rem;table-layout:fixed}
 .weekly{margin:0 0 20px;padding-top:4px;border-top:0}
 .trend{grid-template-columns:42% 1fr auto;gap:6px;font-size:.92rem}
 .trend b{font-size:.96rem}
