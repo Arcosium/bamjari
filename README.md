@@ -27,6 +27,9 @@ Python 3.12 환경에서 아래 명령을 실행한다.
 python3 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install -r requirements.txt pytest
+# 저장·복원 검사까지 실행하려면 Playwright와 Chromium을 설치한다.
+python3 -m pip install playwright
+python3 -m playwright install chromium
 python3 -m pytest -q
 ./run.sh
 ```
@@ -37,7 +40,7 @@ python3 -m pytest -q
 
 ## 데이터
 
-- [GenRank API v2](https://www.genrank.com/data/api)의 `GET /api/v2/questions/travel-attractions-best-general-3/results?language=ko`를 서버에서 호출한다. 4주 집계가 있는 응답은 측정 기준일에서 7일을 뺀 날짜로 같은 경로에 `&week=YYYY-MM-DD`를 붙여 지난주 자료를 따로 읽는다. 기준일이 다르거나 지난주 요청이 실패하면 주간 비교를 보류한다. [개인 키](https://www.genrank.com/api-key)는 서버 인증 헤더에만 쓴다.
+- [GenRank API v2](https://www.genrank.com/data/api)의 `GET /api/v2/questions/travel-attractions-best-general-3/results?language=ko`를 서버에서 호출한다. 4주 집계가 있는 응답은 측정 기준일에서 7일을 뺀 날짜로 같은 경로에 `&week=YYYY-MM-DD`를 붙여 지난주 자료를 따로 읽는다. 갱신에 실패하면 같은 주의 저장본을 표시한다. 한 주라도 자료가 없거나 기준일이 7일 차이가 아니거나 집계 방식의 주 버전이 다르면 비교를 보류한다. [개인 키](https://www.genrank.com/api-key)는 서버 인증 헤더에만 쓴다.
 - [2026년 12월 20일 공개 질문](https://www.genrank.com/ko-kr/q/travel-attractions-best-general-3)의 순위 여섯 개를 발췌했다. 출처: GenRank.com. 타워와 응봉산의 순위는 해당 주의 기록이다.
 - 최신 측정 주의 정상 답변마다 장소 ID를 한 번씩 세고 두 장소가 함께 나온 횟수로 정렬한다. 동률이면 후보 장소가 더 많이 나온 쪽을 먼저 보여 준다. 12월 20일 주간 답변 6건 중 N서울타워가 나온 4건에서 낙산공원은 4번, 응봉산은 2번, 별도 항목인 서울 낙산공원 성곽길은 0번 함께 나왔다. 두 곳 모두 타워를 볼 수 있다는 근거는 서울시 자료에서 따로 확인했다.
 - AI 답변 원문은 재배포하지 않는다. 공식 순위는 4주간의 점수를 기준으로 하며 앱은 한 주의 답변에서 언급 수를 센다. 낙산공원(2위)과 서울 낙산공원 성곽길(8위)은 별개다.

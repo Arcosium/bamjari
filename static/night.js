@@ -176,6 +176,7 @@ function writePlan(plan){
   refreshPlan();
   if(plan)book.showModal();
 }
+for(const a of links)a.onclick=()=>book.close();
 saved.hidden=false;
 saved.onclick=()=>{refreshPlan();book.showModal()};
 removePlan.onclick=()=>{writePlan(null);book.close()};

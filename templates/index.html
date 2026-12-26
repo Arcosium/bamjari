@@ -11,7 +11,7 @@
 {% if mode=='city' %}<link rel="canonical" href="{{url_for('place',place=focus,_external=True)}}">{% endif %}
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="{{url_for('static',filename='style.css',v=3)}}">
-<script defer src="{{url_for('static',filename='night.js',v=3)}}"></script>
+<script defer src="{{url_for('static',filename='night.js',v=4)}}"></script>
 {% macro navlink(href, text, selected) -%}
 <a href="{{href}}" {% if selected %}aria-current="page"{% endif %}>{{text}}</a>
 {%- endmacro %}
@@ -104,7 +104,7 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 <button type="button" id="save">시간 저장</button>
 </div>
 <p class="muted" id="change" role="status"></p>
-<p class="muted">오늘과 내일 저녁 7~11시 중 구름이 가장 적은 시각을 먼저 골랐어요.</p>
+<p class="muted">저녁 7~11시 중 구름 최저 · {{'오늘' if best[0]==now.date() else '내일'}} {{best[1]}}시({{best[2]}}%)</p>
 {% else %}<h2>시간별 구름 예보</h2>{% endif %}
 {% if days %}
 <table aria-label="저녁 시간별 구름 비율">
@@ -124,6 +124,7 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 <section class="weekly" aria-label="주간 답변 비교">
 <div class="heading"><h2>{{views[focus].name if reverse else places[focus][0]}} · 동시 언급 변화</h2>{{credit(source,'GenRank.com')}}</div>
 {% if prior %}
+{% if prior_stale %}<p role="status">주간 자료 갱신 실패 · 마지막 저장본</p>{% endif %}
 <p class="muted"><i class="key"></i> {{prior.week.strftime('%m.%d')}} 주간 {{prior.total}}건　<i class="key current"></i> {{live.week.strftime('%m.%d')}} 주간 {{live.total}}건</p>
 {% for k in choices %}
 {% set pair = (k,focus) if reverse else (focus,k) %}
@@ -135,8 +136,12 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 <b>{{before}}건 → {{after}}건</b>
 {% else %}<b>집계 불가</b>{% endif %}</a>
 {% endfor %}
+{% if focus=='wall' or 'wall' in choices %}
+<p class="muted">성곽길과 낙산공원은 별도 항목입니다. {{live.week.strftime('%m.%d')}} 주간 낙산공원 동시 언급 ·
+{% for t in (choices if reverse else [focus]) %}{{places[t][0]}} {{(live.pairs[t,'park'] ~ '건') if (t,'park') in live.pairs else '집계 불가'}}{{', ' if not loop.last else '.'}}{% endfor %}</p>
+{% endif %}
 <p class="muted">막대는 각 주의 전체 답변 중 두 곳을 함께 꼽은 비율입니다. 장소를 누르면 그곳의 촬영 계획을 볼 수 있어요.</p>
-{% else %}<p role="status">지난주 비교 보류 · 두 주의 자료가 모두 있어야 비교할 수 있어요.</p>{% endif %}
+{% else %}<p role="status">지난주 비교 보류 · 같은 기준으로 집계한 두 주의 자료가 필요해요.</p>{% endif %}
 </section>
 {% endif %}
 <div class="heading"><h2>{{views[focus].name ~ '에서 보이는 곳' if reverse else places[focus][0] ~ '가 보이는 곳'}}</h2>

@@ -312,18 +312,27 @@ def test_previous_week_independent_cache(client, monkeypatch, clock):
     def week(start, together):
         items = [dict(id=app.PLACES[k][2], role="answer") for k in ("tower", "wall")]
         return dict(question=dict(slug=app.QUESTION, status="active"), week_start=start,
-                    entities=[], cells_4w={"from_week":"2026-11-29"},
+                    methodology_version="7.1", entities=[], cells_4w={"from_week":"2026-11-29"},
                     responses=[dict(status="ok",week_start=start,entities=row)
                                for row in ([items] if together else [[e] for e in items])])
     live, old = week("2026-12-20", False), week("2026-12-13", True)
-    fetch = Mock(side_effect=[live, old, live, live, live, OSError()])
+    live["responses"][0]["entities"].append(dict(id="eff253fb-28cd-4c22-8bb1-2162b92d28ae", role="answer"))
+    fetch = Mock(side_effect=[live, old, live, TimeoutError(), TimeoutError(),
+                              live, live, live, OSError(), live, dict(old, methodology_version="6.9")])
     monkeypatch.setattr(app, "fetch", fetch)
     for path in ("/", "/place/wall?view=tower"):
         page = client.get(path).text
-        assert "12.13 주간" in page and "12.20 주간" in page
-        assert "1건 → 0건" in page
+        chart = page.split('class="weekly"')[1].split("</section>")[0]
+        assert chart.index("12.13 주간 1건") < chart.index("12.20 주간 2건")
+        assert 'width:100.0%"></i><i style="width:0.0%' in chart
+        assert "1건 → 0건" in chart and "낙산공원 동시 언급" in chart and "N서울타워 1건" in chart
     assert fetch.call_count == 2 and fetch.call_args.args[0].endswith("&week=2026-12-13")
-    for _ in range(2):
+    for calls in (4, 5):
+        clock.at += timedelta(days=1)
+        page = client.get("/").text
+        assert "1건 → 0건" in page and "주간 자료 갱신 실패 · 마지막 저장본" in page
+        assert fetch.call_count == calls
+    for _ in range(3):
         app.cache.clear()
         page = client.get("/").text
         assert "지난주 비교 보류" in page and "AI 답변 2건 대조하기" in page
@@ -334,7 +343,59 @@ def test_future_plan_slots(client, monkeypatch, clock):
     rows = [(now.date(), [None]*4+[0], 0), (now.date()+timedelta(days=1), [None,7,2,2,8], 2)]
     monkeypatch.setattr(app, "forecast", lambda *args: (rows, now, False))
     page = client.get("/").text
-    assert 'value="2026-12-27T21" data-cloud="2" selected' in page
+    assert 'value="2026-12-27T21" data-cloud="2" selected>내일 21시' in page
+    clock.at -= timedelta(hours=1)
+    assert 'value="2026-12-26T23" data-cloud="0" selected>오늘 23시' in client.get("/").text
     assert 'value="2026-12-26T23"' not in page and 'value="2026-12-27T19"' not in page
     monkeypatch.setattr(app, "forecast", lambda *args: (rows, now, True))
     assert 'id="slot"' not in client.get("/").text
+
+
+def test_prior_backoff(client, clock):
+    load = Mock(side_effect=[HTTPError("", 404, "", {}, None), TimeoutError()])
+    for elapsed, calls in [(0, 1), (599, 1), (1, 2), (3599, 2)]:
+        clock.at += timedelta(seconds=elapsed)
+        assert app.cached("prior", "week", load, 86400) == (None, True)
+        assert load.call_count == calls
+
+
+def test_saved_plan_browser(client, monkeypatch, clock):
+    from urllib.parse import urlsplit
+    playwright = pytest.importorskip("playwright.sync_api")
+    tomorrow = clock.at.date() + timedelta(days=1)
+    values = [1, 8, 11, 50, 90]
+    days = [(clock.at.date(), [None]*5, None), (tomorrow, values, 1)]
+    monkeypatch.setattr(app, "forecast", lambda *args: (days, clock.at, False))
+
+    def serve(route):
+        url = urlsplit(route.request.url)
+        response = client.get(url.path + "?" + url.query)
+        route.fulfill(status=response.status_code, content_type=response.content_type, body=response.data)
+
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page(viewport={"width": 390, "height": 844})
+            page.set_default_timeout(3000)
+            page.route("**/*", serve)
+            page.clock.set_fixed_time(clock.at)
+            url = "https://example.test/place/tower?view=wall"
+            page.goto(url)
+            page.select_option("#slot", "2026-12-27T20")
+            page.click("#save")
+            link = page.locator("#book a:visible")
+            assert link.get_attribute("data-plan") == "tower-wall"
+            assert link.get_attribute("href") == "/place/tower?view=wall#time"
+            link.click()
+            assert not page.is_visible("#book") and page.url == url + "#time"
+            values[1] = 33
+            page.reload()
+            assert page.input_value("#slot") == "2026-12-27T20"
+            assert "구름 8% → 현재 예보 33%" in page.inner_text("#change")
+            assert "내일 19시(1%)" in page.inner_text("#time")
+            page.clock.set_fixed_time(clock.at + timedelta(days=1))
+            page.click("#save")
+            assert "지난 시각" in page.inner_text("#change")
+            assert page.evaluate("JSON.parse(localStorage.getItem('bamjari.plan')).cloud") == 8
+        finally:
+            browser.close()

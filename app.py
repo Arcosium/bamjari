@@ -101,7 +101,8 @@ def mentions(requested=None):
     if not any(answers):
         raise ValueError("no usable results")
     matched = set(entities.values()).union(*answers) - {None}
-    return dict(week=week, history=bool(data.get("cells_4w")), slugs=slugs, total=len(answers), rows=list(zip(labels, answers)),
+    major = (data.get("methodology_version") or "").split(".")[0]
+    return dict(week=week, major=major, history=bool(data.get("cells_4w")), slugs=slugs, total=len(answers), rows=list(zip(labels, answers)),
                 counts={k: sum(k in a for a in answers) for k in matched},
                 pairs={(t, v): sum(t in a and v in a for a in answers)
                        for v, spot in {**VIEWS, "park": VIEWS["wall"]}.items()
@@ -190,10 +191,17 @@ def index(place=None, section=None):
             sunday = now.date() - timedelta(days=(now.weekday()+1) % 7)
             data, failed = cached("rank", sunday, mentions, 86400)
         prior = None
-        if data and not failed and data.get("history"):
+        prior_stale = failed
+        if data and data.get("history"):
             last = data["week"] - timedelta(days=7)
-            prior, unavailable = cached("prior", last, lambda: mentions(last), 86400)
-            if unavailable or prior["week"] != last:
+            if failed:
+                # 순위 요청의 재시도 대기 중에는 추가 요청 없이 저장본만 쓴다.
+                with locks["prior"]:
+                    if "prior" in cache:
+                        prior = cache["prior"][2]
+            else:
+                prior, prior_stale = cached("prior", last, lambda: mentions(last), 86400)
+            if not prior or prior["week"] != last or prior["major"] != data["major"]:
                 prior = None
         if data:
             def relevance(k):
@@ -212,7 +220,7 @@ def index(place=None, section=None):
         slots = [(day, hour, cloud) for day, values, _ in days for hour, cloud in enumerate(values, 19)
                  if cloud is not None and not stale and (day > now.date() or hour > now.hour)]
         best = min(slots, key=lambda slot: slot[2], default=None)
-        ctx.update(prior=prior, slots=slots, best=best, feature=feature, spot_id=spot, gap=feature in gaps,
+        ctx.update(prior=prior, prior_stale=prior_stale, slots=slots, best=best, feature=feature, spot_id=spot, gap=feature in gaps,
                    days=days, updated=updated, stale=stale)
         previous = request.args.get("previous")
         title = VIEWS[focus]["name"] + "에서 보이는 곳" if reverse else PLACES[focus][0] + " 전망 명소"
