@@ -196,12 +196,14 @@ def test_separate_park_and_wall(client, monkeypatch):
     monkeypatch.setenv("GENRANK_API_KEY", "test")
     tower, wall = app.PLACES["tower"][2], app.PLACES["wall"][2]
     payload = dict(question=dict(slug=app.QUESTION, status="active"), week_start="2026-12-20",
-                   entities=[dict(id=tower, name="새 이름"), dict(id=wall, name="서울 낙산공원 성곽길"),
+                   entities=[dict(id=tower, name="새 이름", slug="tower-v2"),
+                             dict(id=wall, name="서울 낙산공원 성곽길", slug="wall-v2"),
                              dict(id="park", name="낙산공원")],
                    responses=[dict(status="ok", week_start="2026-12-20",
                                    entities=[dict(id=i, role="answer") for i in (tower, "park")])])
     monkeypatch.setattr(app, "fetch", Mock(return_value=payload))
     page = client.get("/").text
+    assert "/e/tower-v2" in page and "/e/wall-v2" in page
     assert "N서울타워 언급 1건" in page and "성곽길 언급 0건 · 두 곳 동시 언급 0건" in page
     assert "4주간" in page and "한 주 동안" in page and "낙산공원(2위)" in page
 
@@ -233,11 +235,13 @@ def test_plan_and_place_links(client, monkeypatch):
                 pairs={("tower", "eung"): 1, ("tower", "wall"): 0})
     monkeypatch.setattr(app, "mentions", lambda: data)
     page = client.get("/place/tower").text
-    assert "함께 나온 답변 0건" in page and "낙산공원 성곽길 주변" in page
+    assert "성곽길은 0건이고 낙산공원은 집계할 수 없어요" in page and "낙산공원 성곽길 주변" in page
     assert "AI 답변 2건 대조하기" in page and '<td class="found">언급</td>' in page
     assert 'data-url="/place/tower?view=wall"' in page
     assert "/place/tower?view=eung#plan" in page and "genrank.com/ko-kr/e/" in page
-    assert "응봉산 팔각정 주변" in client.get("/place/tower?view=eung").text
+    other = client.get("/place/tower?view=eung").text
+    assert "응봉산 팔각정 주변" in other and "두 장소를 함께 꼽은 답변은 0건" not in other
+    assert 'rel="canonical" href="http://localhost/place/tower"' in other
     assert client.get("/place/tower?view=beach").status_code == 404
     assert client.get("/place/missing").status_code == 404
     for key in app.PLACES:
@@ -246,7 +250,9 @@ def test_plan_and_place_links(client, monkeypatch):
     assert "관측 조건 비교" in client.get("/stars").text
     assert "불꽃축제 일정" in client.get("/fireworks").text
     data["counts"]["wall"] = 0
-    assert "함께 나온 답변 0건" not in client.get("/").text
+    assert "성곽길은 0건" not in client.get("/").text
+    data["counts"].update(wall=1, tower=0)
+    assert "성곽길은 0건" not in client.get("/").text
 
 
 def test_city_forecast_midnight_and_failure(monkeypatch, clock):
@@ -260,3 +266,41 @@ def test_city_forecast_midnight_and_failure(monkeypatch, clock):
     clock.at += timedelta(minutes=20)
     days, original, failed = app.forecast(clock.at, "wall")
     assert failed and original == updated and days[0][2] == 0 and days[1][2] is None
+
+
+def test_park_comparison(client, monkeypatch):
+    monkeypatch.setenv("GENRANK_API_KEY", "test")
+    park = "eff253fb-28cd-4c22-8bb1-2162b92d28ae"
+    tower, wall, ddp = (app.PLACES[k][2] for k in ("tower", "wall", "ddp"))
+    rows = [(tower, park, ddp), (tower, park), (wall,)]
+    payload = dict(question=dict(slug=app.QUESTION, status="active"), week_start="2026-12-20",
+                   entities=[dict(id=park, name="새 공원명"), dict(id=tower, name="타워", slug="../bad")],
+                   responses=[dict(status="ok", week_start="2026-12-20",
+                                   entities=[dict(id=i, role="answer") for i in row]) for row in rows])
+    monkeypatch.setattr(app, "fetch", Mock(return_value=payload))
+    for path in ("/", "/place/wall?view=tower", "/place/tower"):
+        page = client.get(path).text
+        assert "N서울타워 언급 2건" in page.split('id="plan"')[1].split("</h2>")[0] and "../bad" not in page
+        assert "낙산공원은 2건, 별도 항목인 성곽길은 0건" in page
+        assert "<th>N서울타워</th><th>낙산공원</th><th>성곽길</th>" in page
+        assert '<td class="found">언급</td><td class="found">언급</td><td>없음</td>' in page
+        assert '<td>없음</td><td>없음</td><td class="found">언급</td>' in page
+    assert "낙산공원은 1건, 별도 항목인 성곽길은 0건" in client.get("/place/ddp").text
+
+
+def test_forecast_display(clock, monkeypatch):
+    app.cache.clear()
+    monkeypatch.delenv("GENRANK_API_KEY", raising=False)
+    client = app.app.test_client()
+    mock = Mock(side_effect=[{"eung": {"2026-12-26T23:00": 9, "2026-12-27T19:00": 80,
+                                       "2026-12-27T20:00": 0}}, OSError(), OSError()])
+    monkeypatch.setattr(app, "weather", mock)
+    page = client.get("/").text
+    assert '오늘</th>\n' + '<td>·</td>' * 4 + '<td class="least">9%</td>' in page
+    assert '내일</th>\n<td>80%</td><td class="least">0%</td>' in page
+    assert "12.26 23:50 조회" in page
+    clock.at += timedelta(minutes=20)
+    page = client.get("/").text
+    assert "12.26 23:50 조회" in page and "구름 예보 갱신 실패 · 마지막 저장본" in page
+    app.cache.clear()
+    assert "구름 예보 갱신 실패 · 비교 보류" in client.get("/").text

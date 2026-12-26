@@ -18,6 +18,9 @@
 {% macro maplink(place) -%}
 <a class="go" href="https://map.kakao.com/link/search/{{place|urlencode}}" target="_blank" rel="noopener" aria-label="{{place}} 카카오맵에서 열기">지도 보기 ↗</a>
 {%- endmacro %}
+{% macro rank_url(key) -%}
+https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and key in live.slugs else places[key][0]|lower|replace(' ', '-'))|urlencode }}
+{%- endmacro %}
 {% macro credit(url, label) -%}
 <a class="credit" href="{{url}}" target="_blank" rel="noopener">{{label}} ↗</a>
 {%- endmacro %}
@@ -58,10 +61,14 @@
 {% set target = feature if reverse else focus %}
 <section id="plan" class="discovery" aria-label="오늘의 촬영 계획">
 <div class="lead">
-<p class="tag">{% if gap %}{{live.week}} 주간 · 함께 나온 답변 0건{% if failed %} · 마지막 저장본{% endif %}{% elif reverse %}여기서 찍을 수 있는 명소{% else %}오늘의 촬영 위치{% endif %}</p>
+<p class="tag">{% if gap %}{{live.week}} 주간 · {{places[target][0]}} 언급 {{live.counts[target]}}건{% if failed %} · 마지막 저장본{% endif %}{% elif reverse %}여기서 찍을 수 있는 명소{% else %}오늘의 촬영 위치{% endif %}</p>
 <h2>{{places[target][0] if reverse else spot.name}}</h2>
 {% if gap %}
-<p>{{places[target][0]}}를 꼽은 답변 {{live.counts[target]}}건에는 {{places[spot_id][0]}}은 없어요. {{spot.name}}에서 {{places[target][0]}}를 찍을 수 있어요.</p>
+{% if spot_id == 'wall' %}
+<p>{% if (target,'park') in live.pairs %}그중 낙산공원은 {{live.pairs[target,'park']}}건, 별도 항목인 성곽길은 0건이에요.{% else %}성곽길은 0건이고 낙산공원은 집계할 수 없어요.{% endif %} 성곽길에서 {{places[target][0]}}를 찍을 수 있어요.</p>
+{% else %}
+<p>두 장소를 함께 꼽은 답변은 0건이에요. {{spot.name}}에서 {{places[target][0]}}를 찍을 수 있어요.</p>
+{% endif %}
 {% else %}<p>{{spot.text}}</p>
 {% if live and (target,spot_id) in live.pairs %}<p class="muted">{{live.week}} 주간 · 두 곳 동시 언급 {{live.pairs[target,spot_id]}}건</p>{% endif %}{% endif %}
 {% if choices|length > 1 %}
@@ -72,11 +79,12 @@
 <details class="proof">
 <summary>AI 답변 {{live.total}}건 대조하기{% if failed %} · 마지막 저장본{% endif %}</summary>
 <table><caption>{{live.week}} 주간 답변별 장소 언급</caption>
-<thead><tr><th>답변</th><th>{{places[target][0]}}</th><th>{{places[spot_id][0]}}</th></tr></thead>
+{% set columns = (target,'park','wall') if spot_id=='wall' else (target,spot_id) %}
+<thead><tr><th>답변</th>{% for key in columns %}<th>{{'낙산공원' if key=='park' else '성곽길' if key=='wall' else places[key][0]}}</th>{% endfor %}</tr></thead>
 <tbody>{% for model, items in live.rows %}
-<tr><th scope="row">{{model}}</th>{% for key in (target,spot_id) %}<td{% if key in items %} class="found"{% endif %}>{{'집계 불가' if key not in live.counts else '언급' if key in items else '없음'}}</td>{% endfor %}</tr>
+<tr><th scope="row">{{model}}</th>{% for key in columns %}<td{% if key in items %} class="found"{% endif %}>{{'집계 불가' if key not in live.counts else '언급' if key in items else '없음'}}</td>{% endfor %}</tr>
 {% endfor %}</tbody></table>
-<p class="muted">두 장소가 같은 답변에 나왔는지 셉니다. 실제로 보이는지는 조망 자료로 확인했어요.</p>
+<p class="muted">{% if spot_id=='wall' %}낙산공원과 서울 낙산공원 성곽길은 별도로 셉니다.{% else %}두 장소가 같은 답변에 나왔는지 셉니다.{% endif %} 실제로 보이는지는 조망 자료로 확인했어요.</p>
 {{credit(source,'GenRank.com 답변 원문')}}
 </details>
 {% endif %}
@@ -101,7 +109,7 @@
 <div class="heading"><h2>{{views[focus].name ~ '에서 보이는 곳' if reverse else places[focus][0] ~ '가 보이는 곳'}}</h2>
 <span class="count">{{choices|length}}곳</span></div>
 {% if live %}
-<p class="muted">{{credit('https://www.genrank.com/ko-kr/e/' ~ (places[focus][0]|lower|replace(' ', '-')|urlencode), places[focus][0] ~ ' · GenRank.com')}} · {{live.week}} 주간 답변 {{live.total}}건{% if focus in live.counts %} 중 {{places[focus][0]}} 언급 {{live.counts[focus]}}건{% else %} · {{places[focus][0]}} 집계 불가{% endif %}{% if failed %} · 마지막 저장본{% endif %}</p>
+<p class="muted">{{credit(rank_url(focus), places[focus][0] ~ ' · GenRank.com')}} · {{live.week}} 주간 답변 {{live.total}}건{% if focus in live.counts %} 중 {{places[focus][0]}} 언급 {{live.counts[focus]}}건{% else %} · {{places[focus][0]}} 집계 불가{% endif %}{% if failed %} · 마지막 저장본{% endif %}</p>
 {% endif %}
 {% for k in choices %}
 {% set t, v = (k,focus) if reverse else (focus,k) %}
@@ -111,7 +119,7 @@
 <h3>{{places[k][0] if reverse else spot.name}}</h3>
 <a class="credit" href="{{url_for('place',place=k)}}">{{'명소' if reverse else '촬영지'}} 상세 →</a>
 {% if reverse %}<a href="/?pick={{k}}&amp;previous={{focus}}" class="credit">다른 관람지 찾기 →</a>{% endif %}</div>
-<div><p>{{spot.text}}</p><p class="muted">{{spot.via}} · {{credit(spot.source,'조망 근거')}} · {{credit('https://www.genrank.com/ko-kr/e/' ~ (places[k][0]|lower|replace(' ', '-')|urlencode), 'GenRank.com')}}</p>
+<div><p>{{spot.text}}</p><p class="muted">{{spot.via}} · {{credit(spot.source,'조망 근거')}} · {{credit(rank_url(k), 'GenRank.com')}}</p>
 {% if live %}<p class="tag">{% if k in live.counts %}{{places[k][0]}} 언급 {{live.counts[k]}}건{% else %}집계 불가{% endif %}
 {%- if (t,v) in live.pairs %} · 두 곳 동시 언급 {{live.pairs[t,v]}}건{% endif %}</p>{% endif %}</div>
 {{maplink(spot.name)}}

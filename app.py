@@ -4,6 +4,7 @@ from http.client import HTTPException
 import json
 import math
 import os
+import re
 from threading import Lock
 from time import monotonic
 from urllib.error import HTTPError
@@ -78,8 +79,13 @@ def mentions():
     week = date.fromisoformat(data["week_start"])
     ids = {uid: key for key, (_, _, uid) in PLACES.items()}
     names = {name.replace(" ", "").casefold(): key for key, (name, _, _) in PLACES.items()}
+    # 낙산공원은 성곽길과 비교할 별도 항목이며 촬영지 목록에는 넣지 않는다.
+    ids["eff253fb-28cd-4c22-8bb1-2162b92d28ae"] = "park"
+    names["낙산공원"] = "park"
     entities = {e["id"]: ids.get(e["id"]) or names.get(e["name"].replace(" ", "").casefold())
                 for e in data["entities"]}
+    slugs = {entities[e["id"]]: e["slug"] for e in data["entities"]
+             if entities[e["id"]] and isinstance(e.get("slug"), str) and re.fullmatch(r"[\w-]+", e["slug"])}
     models = {m["model_id"]: m["name"] for m in data.get("models", [])}
     labels = []
     answers = []
@@ -91,10 +97,11 @@ def mentions():
     if not any(answers):
         raise ValueError("no usable results")
     matched = set(entities.values()).union(*answers) - {None}
-    return dict(week=week, total=len(answers), rows=list(zip(labels, answers)),
+    return dict(week=week, slugs=slugs, total=len(answers), rows=list(zip(labels, answers)),
                 counts={k: sum(k in a for a in answers) for k in matched},
                 pairs={(t, v): sum(t in a and v in a for a in answers)
-                       for v, spot in VIEWS.items() for t in spot["targets"] if t in matched and v in matched})
+                       for v, spot in {**VIEWS, "park": VIEWS["wall"]}.items()
+                       for t in spot["targets"] if t in matched and v in matched})
 
 
 def weather(sites=SKIES):
