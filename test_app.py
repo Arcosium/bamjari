@@ -285,7 +285,8 @@ def test_park_comparison(client, monkeypatch):
         assert "<th>N서울타워</th><th>낙산공원</th><th>성곽길</th>" in page
         assert '<td class="found">언급</td><td class="found">언급</td><td>없음</td>' in page
         assert '<td>없음</td><td>없음</td><td class="found">언급</td>' in page
-    assert "낙산공원은 1건, 별도 항목인 성곽길은 0건" in client.get("/place/ddp").text
+    for path in ("/place/ddp", "/place/wall?view=ddp"):
+        assert "낙산공원은 1건, 별도 항목인 성곽길은 0건" in client.get(path).text
 
 
 def test_forecast_display(clock, monkeypatch):

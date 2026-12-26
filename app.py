@@ -191,15 +191,15 @@ def index(place=None, section=None):
                 return data["pairs"].get(pair, -1), data["counts"].get(k, -1)
             choices = sorted(choices, key=relevance, reverse=True)
         # 같은 답변에 안 나온 조망 조합을 먼저 소개하고 목록 순서는 그대로 둔다.
-        candidate = None
+        gaps = []
         if data and data["counts"].get(focus):
-            candidate = next((k for k in choices if relevance(k)[0] == 0 and data["counts"].get(k)), None)
-        feature = request.args.get("view", candidate or choices[0])
+            gaps = [k for k in choices if relevance(k)[0] == 0 and data["counts"].get(k)]
+        feature = request.args.get("view", (gaps or choices)[0])
         if feature not in choices:
             abort(404)
         spot = focus if reverse else feature
         days, updated, stale = forecast(now, spot)
-        ctx.update(feature=feature, spot_id=spot, gap=feature == candidate,
+        ctx.update(feature=feature, spot_id=spot, gap=feature in gaps,
                    days=days, updated=updated, stale=stale)
         previous = request.args.get("previous")
         title = VIEWS[focus]["name"] + "에서 보이는 곳" if reverse else PLACES[focus][0] + " 전망 명소"
