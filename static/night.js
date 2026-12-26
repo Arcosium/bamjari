@@ -10,7 +10,7 @@ function paint(){
   let seed = 87;
   const rand=()=> (seed=seed*16807%2147483647)/2147483647;
   const small=w<=760, stars=mode==="stars", festival=mode==="fire";
-  const x=w*(small ? .79 : .74), y=h*.76, s=Math.min(w/590,h/370);
+  const x=w*(small ? .8 : .74), y=h*.77, s=Math.min(w/510,h/385);
   const bridge=["beach","bridge","busan"].includes(scene);
   const rect=(a,b,c,e,color)=>{ctx.fillStyle=color;ctx.fillRect(a,b,c,e)};
   function line(points,width,color){
@@ -27,6 +27,15 @@ function paint(){
     const a=rand()*w,b=rand()*y,r=rand();
     rect(a,b,r*1.6,r*1.6,"rgba(255,250,223,"+r*.88+")");
     if(stars && i<1100)rect(x-h*.55+rand()*h*.28+rand()*h*.25+b*.75, b,1,1,"#f6f5de80");
+  }
+  if(!festival){
+    ctx.fillStyle="#ffe6bc";
+    ctx.beginPath();ctx.arc(x-w*.125,h*.26,Math.max(7,s*17),0,Math.PI*2);ctx.fill();
+    for(let i=0;i<4;i++){
+      const a=w*(.45+.12*i),b=h*(.06+rand()*.29);
+      line([[a-3,b],[a+3,b]],1,"#ffe3c7");
+      line([[a,b-4],[a,b+4]],1,"#ffe3c7");
+    }
   }
   function ridge(height,baseline,color,freq){
     ctx.beginPath();ctx.moveTo(0,h);
@@ -103,7 +112,7 @@ function paint(){
     }
   }
   const shade=ctx.createLinearGradient(0,0,w,0);
-  shade.addColorStop(0,"#071117fa");shade.addColorStop(small ? .47 : .32,"#0a141ac9");shade.addColorStop(small ? .76 : .67,"#0a141a00");
+  shade.addColorStop(0,"#071117fa");shade.addColorStop(small ? .40 : .32,"#0a141ac9");shade.addColorStop(small ? .69 : .6,"#0a141a00");
   rect(0,0,w,h,shade);
 }
 new ResizeObserver(paint).observe(canvas);
@@ -124,3 +133,61 @@ share.onclick=async()=>{
     dialog.showModal();input.select();
   }
 };
+
+const saved=document.querySelector("#saved"), book=document.querySelector("#book");
+const slot=document.querySelector("#slot"), save=document.querySelector("#save");
+const removePlan=document.querySelector("#remove"), change=document.querySelector("#change");
+const links=[...book.querySelectorAll("a[data-plan]")];
+const storageKey="bamjari.plan";
+function refreshPlan(){
+  let plan, link;
+  try{
+    plan=JSON.parse(localStorage.getItem(storageKey));
+    link=links.find(a=>a.dataset.plan===plan?.id);
+    if(!link || !/^\d{4}-\d\d-\d\dT(19|2[0-3])$/.test(plan.time) ||
+       !Number.isInteger(plan.cloud) || plan.cloud<0 || plan.cloud>100) link=null;
+  }catch{ link=null; }
+  for(const a of links)a.hidden=a!==link;
+  saved.classList.toggle("marked",!!link);
+  removePlan.hidden=!link;
+  document.querySelector("#saved-time").textContent=link ?
+    plan.time.slice(0,10)+" "+plan.time.slice(-2)+"시 · 저장 당시 구름 "+plan.cloud+"%" : "저장한 촬영 계획이 없어요.";
+  if(!slot)return;
+  save.textContent=link?"바꿔 저장":"시간 저장";
+  change.textContent="";
+  if(!link || plan.id!==slot.dataset.plan)return;
+  const option=[...slot.options].find(o=>o.value===plan.time);
+  if(!option){
+    change.textContent="저장한 시각이 지났거나 비교할 예보가 없어요.";
+    return;
+  }
+  slot.value=plan.time;
+  change.textContent="저장한 "+option.textContent.split(" · ")[0]+" · 구름 "+plan.cloud+"% → 현재 예보 "+option.dataset.cloud+"%";
+}
+function writePlan(plan){
+  try{
+    if(plan)localStorage.setItem(storageKey,JSON.stringify(plan));
+    else localStorage.removeItem(storageKey);
+  }catch{
+    document.querySelector("#notice").textContent="브라우저 저장 공간을 사용할 수 없어요.";
+    book.close();
+    return;
+  }
+  refreshPlan();
+  if(plan)book.showModal();
+}
+saved.hidden=false;
+saved.onclick=()=>{refreshPlan();book.showModal()};
+removePlan.onclick=()=>{writePlan(null);book.close()};
+if(slot){
+  slot.parentElement.hidden=false;
+  save.onclick=()=>{
+    if(Date.parse(slot.value+":00:00+09:00")<=Date.now()){
+      change.textContent="지난 시각이에요. 새로고침해서 예보를 확인하세요.";
+      return;
+    }
+    writePlan({id:slot.dataset.plan,time:slot.value,cloud:Number(slot.selectedOptions[0].dataset.cloud)});
+  };
+}
+window.addEventListener("pageshow",refreshPlan);
+window.addEventListener("storage",e=>{if(!e.key || e.key===storageKey)refreshPlan()});

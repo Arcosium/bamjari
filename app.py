@@ -20,7 +20,7 @@ from data import CITY_SITES, EVENTS, PLACES, QUESTION, SKIES, SOURCE, VIEWS
 app = Flask(__name__)
 KST = ZoneInfo("Asia/Seoul")
 cache = {}
-locks = {"city": Lock(), "weather": Lock(), "rank": Lock()}
+locks = {"city": Lock(), "weather": Lock(), "rank": Lock(), "prior": Lock()}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -47,7 +47,7 @@ def retry_delay(exc, name):
                 return min(seconds, 31 * 86400)
         except (ValueError, TypeError, OverflowError):
             pass
-    if name == "rank" and (not isinstance(exc, (OSError, HTTPException))
+    if name in ("rank", "prior") and (not isinstance(exc, (OSError, HTTPException))
                            or (code and 300 <= code < 500 and code not in (408, 429))):
         now = datetime.now(KST)
         midnight = datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), KST)
@@ -64,19 +64,23 @@ def cached(name, key, loader, ttl):
                 failed = False
             except (OSError, HTTPException, ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
                 ttl = retry_delay(exc, name)
-                if failed and name == "rank":
+                if failed and name in ("rank", "prior"):
                     ttl = max(ttl, 3600)
                 failed = True
             cache[name] = (key, monotonic() + ttl, value, failed)
         return value, failed
 
 
-def mentions():
+def mentions(requested=None):
     url = f"https://www.genrank.com/api/v2/questions/{QUESTION}/results?language=ko"
+    if requested:
+        url += f"&week={requested}"
     data = fetch(url, {"Authorization": "Bearer " + os.environ["GENRANK_API_KEY"]})
     if data["question"]["slug"] != QUESTION or data["question"]["status"] != "active":
         raise ValueError("question")
     week = date.fromisoformat(data["week_start"])
+    if requested and week != requested:
+        raise ValueError("wrong week")
     ids = {uid: key for key, (_, _, uid) in PLACES.items()}
     names = {name.replace(" ", "").casefold(): key for key, (name, _, _) in PLACES.items()}
     # 낙산공원은 성곽길과 비교할 별도 항목이며 촬영지 목록에는 넣지 않는다.
@@ -97,7 +101,7 @@ def mentions():
     if not any(answers):
         raise ValueError("no usable results")
     matched = set(entities.values()).union(*answers) - {None}
-    return dict(week=week, slugs=slugs, total=len(answers), rows=list(zip(labels, answers)),
+    return dict(week=week, history=bool(data.get("cells_4w")), slugs=slugs, total=len(answers), rows=list(zip(labels, answers)),
                 counts={k: sum(k in a for a in answers) for k in matched},
                 pairs={(t, v): sum(t in a and v in a for a in answers)
                        for v, spot in {**VIEWS, "park": VIEWS["wall"]}.items()
@@ -185,6 +189,12 @@ def index(place=None, section=None):
         if os.getenv("GENRANK_API_KEY"):
             sunday = now.date() - timedelta(days=(now.weekday()+1) % 7)
             data, failed = cached("rank", sunday, mentions, 86400)
+        prior = None
+        if data and not failed and data.get("history"):
+            last = data["week"] - timedelta(days=7)
+            prior, unavailable = cached("prior", last, lambda: mentions(last), 86400)
+            if unavailable or prior["week"] != last:
+                prior = None
         if data:
             def relevance(k):
                 pair = (k, focus) if reverse else (focus, k)
@@ -199,7 +209,10 @@ def index(place=None, section=None):
             abort(404)
         spot = focus if reverse else feature
         days, updated, stale = forecast(now, spot)
-        ctx.update(feature=feature, spot_id=spot, gap=feature in gaps,
+        slots = [(day, hour, cloud) for day, values, _ in days for hour, cloud in enumerate(values, 19)
+                 if cloud is not None and not stale and (day > now.date() or hour > now.hour)]
+        best = min(slots, key=lambda slot: slot[2], default=None)
+        ctx.update(prior=prior, slots=slots, best=best, feature=feature, spot_id=spot, gap=feature in gaps,
                    days=days, updated=updated, stale=stale)
         previous = request.args.get("previous")
         title = VIEWS[focus]["name"] + "에서 보이는 곳" if reverse else PLACES[focus][0] + " 전망 명소"

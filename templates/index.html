@@ -10,8 +10,8 @@
 <meta property="og:image" content="{{url_for('static',filename=mode ~ '.jpg',_external=True)}}">
 {% if mode=='city' %}<link rel="canonical" href="{{url_for('place',place=focus,_external=True)}}">{% endif %}
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="{{url_for('static',filename='style.css',v=2)}}">
-<script defer src="{{url_for('static',filename='night.js',v=2)}}"></script>
+<link rel="stylesheet" href="{{url_for('static',filename='style.css',v=3)}}">
+<script defer src="{{url_for('static',filename='night.js',v=3)}}"></script>
 {% macro navlink(href, text, selected) -%}
 <a href="{{href}}" {% if selected %}aria-current="page"{% endif %}>{{text}}</a>
 {%- endmacro %}
@@ -31,6 +31,7 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 <nav aria-label="야경 종류">
 {{navlink('/', '도심 야경', mode=='city')}}{{navlink('/stars','별과 은하수',mode=='stars')}}{{navlink('/fireworks','불꽃놀이',mode=='fire')}}
 </nav>
+<button type="button" id="saved" hidden><svg width="16" height="21" viewBox="0 0 16 21" aria-hidden="true"><path d="M2 2h12v16l-6-4-6 4z" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>내 촬영</button>
 <button id="share" type="button"{% if mode=="city" %} data-url="{{url_for('place',place=focus,view=feature)}}"{% endif %}>공유 <svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.6"><path d="M10 13V2m-5 5 5-5 5 5M3 10v8h14v-8"/></svg></button>
 </div></header>
 <main id="main">
@@ -39,8 +40,8 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 <div class="wrap hero">
 {% if mode=='city' %}
 <p>{{credit(source,'출처: GenRank.com')}} · 2026.12.20</p>
-<h1>{% if reverse %}여기서 어디까지<br>보일까요?{% elif focus=='tower' %}N서울타워,<br>어디서 찍지?{% elif focus=='bridge' %}광안대교를 담으려면<br>해변에 서세요.{% else %}성곽 너머로<br>DDP를 찾아요.{% endif %}</h1>
-<p>{% if focus=='tower' %}1위 타워를 담는 두 곳<br>응봉산과 낙산공원 성곽길{% else %}사진에 담을 명소와 촬영 위치를 고르세요.{% endif %}</p>
+<h1>{% if reverse %}여기서 뭘<br>찍을 수 있지?{% elif focus=='tower' %}N서울타워,<br>어디서 찍지?{% elif focus=='bridge' %}광안대교,<br>어디서 찍지?{% else %}성곽 너머로<br>DDP를 찾아요.{% endif %}</h1>
+<p>{% if focus=='tower' %}1위 타워를 담는 두 곳{% else %}{{views[focus].name if reverse else '광안리 해변에 서세요.' if focus=='bridge' else '성곽길에서 DDP를 담으세요.'}}{% endif %}</p>
 {% elif mode=='stars' %}
 <p>경북 영양 · 강원 강릉</p>
 <h1>별이 잘 보이는<br>시간을 찾아요.</h1><p>구름과 달빛이 적은 시간대를 비교하세요.</p>
@@ -49,7 +50,7 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 <h1>불꽃이 피는 곳,<br>바라보는 곳.</h1><p>축제 날짜와 관람 장소를 함께 확인하세요.</p>
 {% endif %}
 </div></div>
-<div class="wrap">
+<div class="wrap sheet">
 {% if mode == 'city' %}
 <section class="picker">
 <div class="heading"><h2>{{'어디에 서 있나요?' if reverse else '무엇을 보고 싶나요?'}}</h2>
@@ -61,8 +62,9 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 {% set target = feature if reverse else focus %}
 <section id="plan" class="discovery" aria-label="오늘의 촬영 계획">
 <div class="lead">
-<p class="tag">{% if gap %}{{live.week}} 주간 · {{places[target][0]}} 언급 {{live.counts[target]}}건{% if failed %} · 마지막 저장본{% endif %}{% elif reverse %}여기서 찍을 수 있는 명소{% else %}오늘의 촬영 위치{% endif %}</p>
+<div class="station">{{spot.region}}　·　{{spot.via}}</div>
 <h2>{{places[target][0] if reverse else spot.name}}</h2>
+<p class="tag">{% if gap %}{{live.week}} 주간 · {{places[target][0]}} 언급 {{live.counts[target]}}건{% if failed %} · 마지막 저장본{% endif %}{% elif reverse %}여기서 찍을 수 있는 명소{% else %}오늘의 촬영 위치{% endif %}</p>
 {% if gap %}
 {% if spot_id == 'wall' %}
 <p>{% if (target,'park') in live.pairs %}그중 낙산공원은 {{live.pairs[target,'park']}}건, 별도 항목인 성곽길은 0건이에요.{% else %}성곽길은 0건이고 낙산공원은 집계할 수 없어요.{% endif %} 성곽길에서 {{places[target][0]}}를 찍을 수 있어요.</p>
@@ -89,9 +91,21 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 </details>
 {% endif %}
 </div>
-<div class="weather">
+<div class="weather" id="time">
 <p class="tag">{{spot.name}} 주변 · 구름 예보</p>
-<h2>언제 구름이 적을까요?</h2>
+{% if best %}
+<h2>언제 찍을까요?</h2>
+<div class="schedule" hidden>
+<select id="slot" aria-label="촬영 시간과 예상 구름 비율" data-plan="{{target}}-{{spot_id}}">
+{% for day, hour, cloud in slots %}
+<option value="{{day}}T{{hour}}" data-cloud="{{cloud}}"{% if (day,hour,cloud)==best %} selected{% endif %}>{{'오늘' if day==now.date() else '내일'}} {{hour}}시 · 구름 {{cloud}}%</option>
+{% endfor %}
+</select>
+<button type="button" id="save">시간 저장</button>
+</div>
+<p class="muted" id="change" role="status"></p>
+<p class="muted">오늘과 내일 저녁 7~11시 중 구름이 가장 적은 시각을 먼저 골랐어요.</p>
+{% else %}<h2>시간별 구름 예보</h2>{% endif %}
 {% if days %}
 <table aria-label="저녁 시간별 구름 비율">
 <thead><tr><th>밤</th>{% for h in range(19,24) %}<th>{{h}}시</th>{% endfor %}</tr></thead>
@@ -106,6 +120,25 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 <div class="weather-links">{{credit('https://open-meteo.com/','Open-Meteo')}} {{credit('https://creativecommons.org/licenses/by/4.0/','CC BY 4.0')}}</div>
 </div>
 </section>
+{% if live and live.history %}
+<section class="weekly" aria-label="주간 답변 비교">
+<div class="heading"><h2>{{views[focus].name if reverse else places[focus][0]}} · 동시 언급 변화</h2>{{credit(source,'GenRank.com')}}</div>
+{% if prior %}
+<p class="muted"><i class="key"></i> {{prior.week.strftime('%m.%d')}} 주간 {{prior.total}}건　<i class="key current"></i> {{live.week.strftime('%m.%d')}} 주간 {{live.total}}건</p>
+{% for k in choices %}
+{% set pair = (k,focus) if reverse else (focus,k) %}
+<a class="trend" href="{{url_for('place',place=focus,view=k,_anchor='plan')}}">
+<span>{{places[k][0] if reverse else views[k].name}}</span>
+{% if pair in prior.pairs and pair in live.pairs %}
+{% set before, after = prior.pairs[pair], live.pairs[pair] %}
+<span class="bars" aria-hidden="true"><i style="width:{{before*100/prior.total}}%"></i><i style="width:{{after*100/live.total}}%"></i></span>
+<b>{{before}}건 → {{after}}건</b>
+{% else %}<b>집계 불가</b>{% endif %}</a>
+{% endfor %}
+<p class="muted">막대는 각 주의 전체 답변 중 두 곳을 함께 꼽은 비율입니다. 장소를 누르면 그곳의 촬영 계획을 볼 수 있어요.</p>
+{% else %}<p role="status">지난주 비교 보류 · 두 주의 자료가 모두 있어야 비교할 수 있어요.</p>{% endif %}
+</section>
+{% endif %}
 <div class="heading"><h2>{{views[focus].name ~ '에서 보이는 곳' if reverse else places[focus][0] ~ '가 보이는 곳'}}</h2>
 <span class="count">{{choices|length}}곳</span></div>
 {% if live %}
@@ -175,5 +208,14 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 </main>
 <footer><div class="wrap">{{credit(source,'출처: GenRank.com')}} <span>· 도심 순위만 해당</span></div></footer>
 <dialog><form method="dialog"><label>현재 선택 링크<input readonly></label><button>닫기</button></form></dialog>
+<dialog id="book" aria-labelledby="book-title">
+<form method="dialog" class="heading"><h2 id="book-title">내 촬영</h2><button>닫기</button></form>
+<p id="saved-time"></p>
+{% for v, item in views.items() %}{% for t in item.targets %}
+<a hidden data-plan="{{t}}-{{v}}" href="{{url_for('place',place=t,view=v,_anchor='time')}}">{{item.name}}에서 {{places[t][0]}} 찍기 →</a>
+{% endfor %}{% endfor %}
+<p class="muted">이 브라우저에 한 건만 저장합니다. 다시 열면 저장할 때와 지금의 예보를 비교할 수 있어요.</p>
+<button id="remove" hidden>저장 삭제</button>
+</dialog>
 <div id="notice" role="status"></div>
 </body></html>

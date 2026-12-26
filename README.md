@@ -4,6 +4,13 @@
 
 N서울타워를 선택하면 타워를 볼 수 있는 곳을 찾는다. 관람지로 찾기를 누르면 현재 장소에서 볼 수 있는 명소가 나온다. 별과 은하수 메뉴에서는 날짜를 고르고 시간표를 펼친다. 불꽃놀이 메뉴에서는 강릉·서울·부산의 행사와 관람 정보를 확인한다.
 
+## 휴대폰에서 한 시간 고르기
+
+1. [N서울타워](https://bamjari.ai-ve.uk/place/tower)를 열고 낙산공원 성곽길과 응봉산 팔각정을 번갈아 본다. 화면 폭 760px 이하는 촬영지 아래에 시간표를 놓고, 넓은 화면은 두 정보를 나란히 배치한다.
+2. ‘동시 언급 변화’에서 두 주의 AI 답변을 대조한다. 12월 13일과 20일 주간에 각각 6건의 답변을 확인했다. 타워와 응봉산을 함께 꼽은 답변은 0건에서 2건으로, 타워와 성곽길은 1건에서 0건으로 바뀌었다. 건수는 방문객 수와 무관하다. 막대는 그 주의 정상 답변 중 두 장소가 함께 나온 비율이다. 막대를 누르면 촬영 위치와 예보가 바뀐다.
+3. ‘언제 찍을까요?’에서 아직 지나지 않은 정시를 고르고 ‘시간 저장’을 누른다. 오늘과 내일 저녁의 유효한 예보 중 구름이 가장 적은 시각을 먼저 고른다. 갱신에 실패하면 새 계획을 받지 않는다.
+4. ‘내 촬영’에서 장소를 다시 열면 저장 당시와 현재의 같은 시각 예보를 비교한다. 저장은 브라우저의 localStorage 한 건으로 제한한다. 같은 기기와 브라우저에서 열어야 하며 ‘저장 삭제’로 지울 수 있다. 공유 링크에는 선택한 명소와 촬영지만 담긴다.
+
 ## 오늘 밤 촬영 계획
 
 [타워](https://bamjari.ai-ve.uk/place/tower)와 [광안대교](https://bamjari.ai-ve.uk/place/bridge), [DDP](https://bamjari.ai-ve.uk/place/ddp)에서 출발하거나 [성곽길](https://bamjari.ai-ve.uk/place/wall), [응봉산](https://bamjari.ai-ve.uk/place/eung), [광안리](https://bamjari.ai-ve.uk/place/beach)에서 보이는 명소를 찾는다. 기존 쿼리 주소도 열린다.
@@ -30,7 +37,7 @@ python3 -m pytest -q
 
 ## 데이터
 
-- [GenRank API v2](https://www.genrank.com/data/api)의 `GET /api/v2/questions/travel-attractions-best-general-3/results?language=ko`를 서버에서 호출한다. [개인 키](https://www.genrank.com/api-key)는 서버 인증 헤더에만 쓴다.
+- [GenRank API v2](https://www.genrank.com/data/api)의 `GET /api/v2/questions/travel-attractions-best-general-3/results?language=ko`를 서버에서 호출한다. 4주 집계가 있는 응답은 측정 기준일에서 7일을 뺀 날짜로 같은 경로에 `&week=YYYY-MM-DD`를 붙여 지난주 자료를 따로 읽는다. 기준일이 다르거나 지난주 요청이 실패하면 주간 비교를 보류한다. [개인 키](https://www.genrank.com/api-key)는 서버 인증 헤더에만 쓴다.
 - [2026년 12월 20일 공개 질문](https://www.genrank.com/ko-kr/q/travel-attractions-best-general-3)의 순위 여섯 개를 발췌했다. 출처: GenRank.com. 타워와 응봉산의 순위는 해당 주의 기록이다.
 - 최신 측정 주의 정상 답변마다 장소 ID를 한 번씩 세고 두 장소가 함께 나온 횟수로 정렬한다. 동률이면 후보 장소가 더 많이 나온 쪽을 먼저 보여 준다. 12월 20일 주간 답변 6건 중 N서울타워가 나온 4건에서 낙산공원은 4번, 응봉산은 2번, 별도 항목인 서울 낙산공원 성곽길은 0번 함께 나왔다. 두 곳 모두 타워를 볼 수 있다는 근거는 서울시 자료에서 따로 확인했다.
 - AI 답변 원문은 재배포하지 않는다. 공식 순위는 4주간의 점수를 기준으로 하며 앱은 한 주의 답변에서 언급 수를 센다. 낙산공원(2위)과 서울 낙산공원 성곽길(8위)은 별개다.

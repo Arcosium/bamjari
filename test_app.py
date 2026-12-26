@@ -280,7 +280,7 @@ def test_park_comparison(client, monkeypatch):
     monkeypatch.setattr(app, "fetch", Mock(return_value=payload))
     for path in ("/", "/place/wall?view=tower", "/place/tower"):
         page = client.get(path).text
-        assert "N서울타워 언급 2건" in page.split('id="plan"')[1].split("</h2>")[0] and "../bad" not in page
+        assert "N서울타워 언급 2건" in page.split('id="plan"')[1].split('class="actions"')[0] and "../bad" not in page
         assert "낙산공원은 2건, 별도 항목인 성곽길은 0건" in page
         assert "<th>N서울타워</th><th>낙산공원</th><th>성곽길</th>" in page
         assert '<td class="found">언급</td><td class="found">언급</td><td>없음</td>' in page
@@ -305,3 +305,36 @@ def test_forecast_display(clock, monkeypatch):
     assert "12.26 23:50 조회" in page and "구름 예보 갱신 실패 · 마지막 저장본" in page
     app.cache.clear()
     assert "구름 예보 갱신 실패 · 비교 보류" in client.get("/").text
+
+
+def test_previous_week_independent_cache(client, monkeypatch, clock):
+    monkeypatch.setenv("GENRANK_API_KEY", "test")
+    def week(start, together):
+        items = [dict(id=app.PLACES[k][2], role="answer") for k in ("tower", "wall")]
+        return dict(question=dict(slug=app.QUESTION, status="active"), week_start=start,
+                    entities=[], cells_4w={"from_week":"2026-11-29"},
+                    responses=[dict(status="ok",week_start=start,entities=row)
+                               for row in ([items] if together else [[e] for e in items])])
+    live, old = week("2026-12-20", False), week("2026-12-13", True)
+    fetch = Mock(side_effect=[live, old, live, live, live, OSError()])
+    monkeypatch.setattr(app, "fetch", fetch)
+    for path in ("/", "/place/wall?view=tower"):
+        page = client.get(path).text
+        assert "12.13 주간" in page and "12.20 주간" in page
+        assert "1건 → 0건" in page
+    assert fetch.call_count == 2 and fetch.call_args.args[0].endswith("&week=2026-12-13")
+    for _ in range(2):
+        app.cache.clear()
+        page = client.get("/").text
+        assert "지난주 비교 보류" in page and "AI 답변 2건 대조하기" in page
+
+
+def test_future_plan_slots(client, monkeypatch, clock):
+    now = clock.at
+    rows = [(now.date(), [None]*4+[0], 0), (now.date()+timedelta(days=1), [None,7,2,2,8], 2)]
+    monkeypatch.setattr(app, "forecast", lambda *args: (rows, now, False))
+    page = client.get("/").text
+    assert 'value="2026-12-27T21" data-cloud="2" selected' in page
+    assert 'value="2026-12-26T23"' not in page and 'value="2026-12-27T19"' not in page
+    monkeypatch.setattr(app, "forecast", lambda *args: (rows, now, True))
+    assert 'id="slot"' not in client.get("/").text
