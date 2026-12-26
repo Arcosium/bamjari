@@ -8,9 +8,10 @@
 <meta property="og:description" content="{{description}}">
 <meta property="og:type" content="website">
 <meta property="og:image" content="{{url_for('static',filename=mode ~ '.jpg',_external=True)}}">
+{% if mode=='city' %}<link rel="canonical" href="{{url_for('place',place=focus,_external=True)}}">{% endif %}
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="{{url_for('static',filename='style.css')}}">
-<script defer src="{{url_for('static',filename='night.js')}}"></script>
+<link rel="stylesheet" href="{{url_for('static',filename='style.css',v=2)}}">
+<script defer src="{{url_for('static',filename='night.js',v=2)}}"></script>
 {% macro navlink(href, text, selected) -%}
 <a href="{{href}}" {% if selected %}aria-current="page"{% endif %}>{{text}}</a>
 {%- endmacro %}
@@ -25,9 +26,9 @@
 <header><div class="wrap top">
 <a class="brand" href="/"><svg width="36" height="34" viewBox="0 0 36 34" aria-hidden="true"><path d="M2 29L14 12L24 26M20 20L25 14L35 29H2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="#ff906f" d="M24 0L26 6L32 8L26 10L24 16L22 10L16 8L22 6Z"/></svg>밤자리</a>
 <nav aria-label="야경 종류">
-{{navlink('/', '도심 야경', mode=='city')}}{{navlink('/?mode=stars','별과 은하수',mode=='stars')}}{{navlink('/?mode=fire','불꽃놀이',mode=='fire')}}
+{{navlink('/', '도심 야경', mode=='city')}}{{navlink('/stars','별과 은하수',mode=='stars')}}{{navlink('/fireworks','불꽃놀이',mode=='fire')}}
 </nav>
-<button id="share" type="button">공유 <svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.6"><path d="M10 13V2m-5 5 5-5 5 5M3 10v8h14v-8"/></svg></button>
+<button id="share" type="button"{% if mode=="city" %} data-url="{{url_for('place',place=focus,view=feature)}}"{% endif %}>공유 <svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.6"><path d="M10 13V2m-5 5 5-5 5 5M3 10v8h14v-8"/></svg></button>
 </div></header>
 <main id="main">
 <div class="vista">
@@ -35,8 +36,8 @@
 <div class="wrap hero">
 {% if mode=='city' %}
 <p>{{credit(source,'출처: GenRank.com')}} · 2026.12.20</p>
-<h1>{% if reverse %}여기서 어디까지<br>보일까요?{% elif focus=='tower' %}1위는 6위에서<br>찍으세요.{% elif focus=='bridge' %}광안대교를 담으려면<br>해변에 서세요.{% else %}성곽 너머로<br>DDP를 찾아요.{% endif %}</h1>
-<p>보고 싶은 곳과 서 있을 곳을 연결합니다.</p>
+<h1>{% if reverse %}여기서 어디까지<br>보일까요?{% elif focus=='tower' %}N서울타워,<br>어디서 찍지?{% elif focus=='bridge' %}광안대교를 담으려면<br>해변에 서세요.{% else %}성곽 너머로<br>DDP를 찾아요.{% endif %}</h1>
+<p>{% if focus=='tower' %}1위 타워를 담는 두 곳<br>응봉산과 낙산공원 성곽길{% else %}사진에 담을 명소와 촬영 위치를 고르세요.{% endif %}</p>
 {% elif mode=='stars' %}
 <p>경북 영양 · 강원 강릉</p>
 <h1>별이 잘 보이는<br>시간을 찾아요.</h1><p>구름과 달빛이 적은 시간대를 비교하세요.</p>
@@ -51,12 +52,56 @@
 <div class="heading"><h2>{{'어디에 서 있나요?' if reverse else '무엇을 보고 싶나요?'}}</h2>
 <a href="/?from={{'target' if reverse else 'spot'}}&amp;pick={{swap}}&amp;previous={{focus}}" class="swap">⇄ {{'명소로 찾기' if reverse else '관람지로 찾기'}}</a></div>
 <nav class="options" aria-label="장소">
-{% for k in options %}{{navlink('/?from=' ~ ('spot' if reverse else 'target') ~ '&pick=' ~ k,views[k].name if reverse else places[k][0],focus==k)}}{% endfor %}
+{% for k in options %}{{navlink(url_for('place',place=k),('광안리 해수욕장' if k=='beach' else views[k].name) if reverse else places[k][0],focus==k)}}{% endfor %}
 </nav></section>
+{% set spot = views[spot_id] %}
+{% set target = feature if reverse else focus %}
+<section id="plan" class="discovery" aria-label="오늘의 촬영 계획">
+<div class="lead">
+<p class="tag">{% if gap %}{{live.week}} 주간 · 함께 나온 답변 0건{% if failed %} · 마지막 저장본{% endif %}{% elif reverse %}여기서 찍을 수 있는 명소{% else %}오늘의 촬영 위치{% endif %}</p>
+<h2>{{places[target][0] if reverse else spot.name}}</h2>
+{% if gap %}
+<p>{{places[target][0]}}를 꼽은 답변 {{live.counts[target]}}건에는 {{places[spot_id][0]}}은 없어요. {{spot.name}}에서 {{places[target][0]}}를 찍을 수 있어요.</p>
+{% else %}<p>{{spot.text}}</p>
+{% if live and (target,spot_id) in live.pairs %}<p class="muted">{{live.week}} 주간 · 두 곳 동시 언급 {{live.pairs[target,spot_id]}}건</p>{% endif %}{% endif %}
+{% if choices|length > 1 %}
+{% set other = choices[1] if feature==choices[0] else choices[0] %}
+<a class="alternate" href="{{url_for('place',place=focus,view=other,_anchor='plan')}}">{{places[other][0] if reverse else views[other].name}}도 보기 →</a>{% endif %}
+<div class="actions">{{maplink(spot.name)}}{{credit(spot.source,'조망 근거')}}</div>
+{% if live and live.rows %}
+<details class="proof">
+<summary>AI 답변 {{live.total}}건 대조하기{% if failed %} · 마지막 저장본{% endif %}</summary>
+<table><caption>{{live.week}} 주간 답변별 장소 언급</caption>
+<thead><tr><th>답변</th><th>{{places[target][0]}}</th><th>{{places[spot_id][0]}}</th></tr></thead>
+<tbody>{% for model, items in live.rows %}
+<tr><th scope="row">{{model}}</th>{% for key in (target,spot_id) %}<td{% if key in items %} class="found"{% endif %}>{{'집계 불가' if key not in live.counts else '언급' if key in items else '없음'}}</td>{% endfor %}</tr>
+{% endfor %}</tbody></table>
+<p class="muted">두 장소가 같은 답변에 나왔는지 셉니다. 실제로 보이는지는 조망 자료로 확인했어요.</p>
+{{credit(source,'GenRank.com 답변 원문')}}
+</details>
+{% endif %}
+</div>
+<div class="weather">
+<p class="tag">{{spot.name}} 주변 · 구름 예보</p>
+<h2>언제 구름이 적을까요?</h2>
+{% if days %}
+<table aria-label="저녁 시간별 구름 비율">
+<thead><tr><th>밤</th>{% for h in range(19,24) %}<th>{{h}}시</th>{% endfor %}</tr></thead>
+<tbody>{% for day, values, best in days %}
+<tr><th scope="row">{{'오늘' if loop.first else '내일'}}</th>
+{% for cloud in values %}<td{% if cloud != none and cloud == best %} class="least"{% endif %}>{{cloud ~ '%' if cloud != none else '·'}}</td>{% endfor %}</tr>
+{% endfor %}</tbody></table>
+<p class="muted">{{updated.strftime('%m.%d %H:%M')}} 조회 · 한국 시간 · 굵은 값은 그날 최저</p>
+{% if none in days[0][1] or none in days[1][1] %}<p class="muted">지난 시각과 예보가 없는 칸은 점으로 표시해요.</p>{% endif %}
+{% endif %}
+{% if stale %}<p role="status">구름 예보 갱신 실패 · {{'마지막 저장본' if days else '비교 보류'}}</p>{% endif %}
+<div class="weather-links">{{credit('https://open-meteo.com/','Open-Meteo')}} {{credit('https://creativecommons.org/licenses/by/4.0/','CC BY 4.0')}}</div>
+</div>
+</section>
 <div class="heading"><h2>{{views[focus].name ~ '에서 보이는 곳' if reverse else places[focus][0] ~ '가 보이는 곳'}}</h2>
 <span class="count">{{choices|length}}곳</span></div>
 {% if live %}
-<p class="muted">{{credit(source, 'GenRank.com API')}} · {{live.week}} 주간 답변 {{live.total}}건{% if focus in live.counts %} 중 {{places[focus][0]}} 언급 {{live.counts[focus]}}건{% else %} · {{places[focus][0]}} 집계 불가{% endif %}{% if failed %} · 마지막 저장본{% endif %}</p>
+<p class="muted">{{credit('https://www.genrank.com/ko-kr/e/' ~ (places[focus][0]|lower|replace(' ', '-')|urlencode), places[focus][0] ~ ' · GenRank.com')}} · {{live.week}} 주간 답변 {{live.total}}건{% if focus in live.counts %} 중 {{places[focus][0]}} 언급 {{live.counts[focus]}}건{% else %} · {{places[focus][0]}} 집계 불가{% endif %}{% if failed %} · 마지막 저장본{% endif %}</p>
 {% endif %}
 {% for k in choices %}
 {% set t, v = (k,focus) if reverse else (focus,k) %}
@@ -64,8 +109,9 @@
 <article class="result">
 <div class="location"><p class="tag">{{'명소' if reverse else spot.region}} · {{places[k][1]}}위</p>
 <h3>{{places[k][0] if reverse else spot.name}}</h3>
+<a class="credit" href="{{url_for('place',place=k)}}">{{'명소' if reverse else '촬영지'}} 상세 →</a>
 {% if reverse %}<a href="/?pick={{k}}&amp;previous={{focus}}" class="credit">다른 관람지 찾기 →</a>{% endif %}</div>
-<div><p>{{spot.text}}</p><p class="muted">{{spot.via}} · {{credit(spot.source,'조망 근거')}}</p>
+<div><p>{{spot.text}}</p><p class="muted">{{spot.via}} · {{credit(spot.source,'조망 근거')}} · {{credit('https://www.genrank.com/ko-kr/e/' ~ (places[k][0]|lower|replace(' ', '-')|urlencode), 'GenRank.com')}}</p>
 {% if live %}<p class="tag">{% if k in live.counts %}{{places[k][0]}} 언급 {{live.counts[k]}}건{% else %}집계 불가{% endif %}
 {%- if (t,v) in live.pairs %} · 두 곳 동시 언급 {{live.pairs[t,v]}}건{% endif %}</p>{% endif %}</div>
 {{maplink(spot.name)}}
@@ -81,7 +127,7 @@
 {% if expired %}<p role="status">{{expired}}은 예보 기간을 벗어나 오늘 밤을 표시합니다.</p>{% endif %}
 <div class="heading"><h2>어느 밤에 떠나세요?</h2><span>한국 시간</span></div>
 <nav class="options" aria-label="저녁 기준 날짜">
-{% for d in nights %}{{navlink('/?mode=stars&night=' ~ d, '지금 새벽' if d < now.date() else d.strftime('%m.%d') ~ ' (' ~ '월화수목금토일'[d.weekday()] ~ ')', night==d)}}{% endfor %}</nav>
+{% for d in nights %}{{navlink('/stars?night=' ~ d, '지금 새벽' if d < now.date() else d.strftime('%m.%d') ~ ' (' ~ '월화수목금토일'[d.weekday()] ~ ')', night==d)}}{% endfor %}</nav>
 </section>
 <div class="heading"><h2>관측 조건 비교</h2><span>{{night.month}}월 {{night.day}}일 저녁부터 다음 날 새벽</span></div>
 {% if failed %}<p role="status">예보 갱신이 지연되어 저장된 구름 자료만 씁니다. 자료가 없으면 관측 시각을 추천하지 않습니다.</p>{% endif %}
@@ -107,7 +153,7 @@
 <p>은하 중심 고도는 별도 표시합니다. 광공해는 지역 특성으로만 안내하며 현장 조도, 산 능선, 도로 통제는 반영하지 않습니다.</p></div>
 {% else %}
 <section class="picker"><div class="heading"><h2>불꽃축제 일정</h2><span>한국 시간</span></div>
-<nav class="options" aria-label="축제">{% for k, label in [('jumunjin','강릉'),('busan','부산'),('seoul','서울')] %}{{navlink('/?mode=fire&pick=' ~ k,label ~ ' · ' ~ times[k][2],focus==k)}}{% endfor %}</nav></section>
+<nav class="options" aria-label="축제">{% for k, label in [('jumunjin','강릉'),('busan','부산'),('seoul','서울')] %}{{navlink('/fireworks?pick=' ~ k,label ~ ' · ' ~ times[k][2],focus==k)}}{% endfor %}</nav></section>
 {% set start, end, state = times[focus] %}
 <div class="heading"><h2>{{event.name}}</h2><span class="count">{{state}}</span></div>
 <article class="result"><div><p class="tag">{{start.strftime('%Y.%m.%d')}} {{'월화수목금토일'[start.weekday()]}}요일</p>

@@ -43,3 +43,10 @@ EVENTS = {
         note="여의도와 이촌 양쪽에서 열린 행사입니다. 다음 행사 일정과 관람 구역은 새 공지를 확인하세요.",
         source="https://hangang.seoul.go.kr/www/eventMng/detail.do?evntSn=454&mid=538&srchType=list"),
 }
+
+# 도심 예보는 관람지 주변의 대표 좌표로 조회한다.
+CITY_SITES = {
+    "eung": dict(coords=(37.548, 127.029)),
+    "wall": dict(coords=(37.580, 127.007)),
+    "beach": dict(coords=(35.153, 129.119)),
+}

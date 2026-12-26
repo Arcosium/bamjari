@@ -109,7 +109,7 @@ function paint(){
 new ResizeObserver(paint).observe(canvas);
 const share=document.querySelector("#share");
 share.onclick=async()=>{
-  const link=new URL(location.href);
+  const link=new URL(share.dataset.url || location.href, location.origin);
   if(mode==="stars")link.searchParams.set("night",document.querySelector("[data-night]").dataset.night);
   try{
     if(navigator.share) return await navigator.share({title:document.title,url:link.href});

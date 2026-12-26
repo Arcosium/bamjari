@@ -70,3 +70,47 @@ h3{font-size:1.28rem}
 .heading+.result{margin-top:4px}
 .go{font-size:.9rem;min-width:100px}
 }
+[data-mode=city] .hero{padding:20px 0 38px}
+[data-mode=city] h1{font-size:clamp(48px,4.6vw,66px);margin:6px 0 16px}
+[data-mode=city] .picker{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px 0}
+[data-mode=city] .options{margin:0}
+[data-mode=city] .picker .heading{gap:24px}
+.discovery{display:grid;grid-template-columns:1fr 1fr;gap:7%;padding:34px 0;border-block:1px solid var(--line);margin-bottom:32px}
+.discovery h2{font-size:clamp(26px,2.3vw,34px);margin:6px 0 14px}
+.lead>p:not(.tag){max-width:40ch;line-height:1.75}
+.actions,.weather-links{display:flex;align-items:center;gap:22px}
+.actions{margin:18px 0 2px}
+.actions .go{background:var(--accent);border:none;color:#191412;padding:0 24px}
+.actions .go:hover{background:white}
+.weather th,.weather td{text-align:center;padding:10px 0;font-size:1rem}
+.weather th:first-child{text-align:left}
+.weather thead,.weather-links,caption{color:var(--muted)}
+.weather .least{font-weight:700;color:var(--accent);background:#302625}
+.weather table{margin-bottom:14px}
+.weather-links,.weather .muted{font-size:.88rem}
+.proof td,.proof th:not(:first-child){text-align:center}
+.proof th{max-width:10em}
+.proof .muted,caption{padding:10px 0;text-align:left}
+@media(max-width:960px){
+[data-mode=city] .picker{display:block}
+[data-mode=city] .options{margin-top:6px}
+.discovery{gap:4%}
+}
+@media(max-width:760px){
+[data-mode=city] .hero{padding:8px 0 52px}
+[data-mode=city] h1{font-size:clamp(32px,8.7vw,44px);margin:2px 0 12px}
+[data-mode=city] .hero>p:last-child{max-width:64%}
+[data-mode=city] .picker{padding:6px 0 16px}
+[data-mode=city] .picker .heading{gap:4px}
+.discovery{grid-template-columns:100%;gap:20px;padding:22px 0;margin-bottom:18px}
+.discovery h2{margin:4px 0 9px}
+.actions{margin-top:12px}
+.weather{border-top:1px solid var(--line);padding-top:20px}
+.weather th,.weather td{font-size:.9rem}
+.proof table{font-size:.84rem}
+}
+.proof:not([open])>:not(summary){display:none}
+.alternate{display:inline-flex;align-items:center;min-height:44px;text-decoration:underline;text-underline-offset:5px;font-size:.95rem}
+.alternate+.actions{margin-top:4px}
+.found{font-weight:bold;color:var(--accent)}
+#plan{scroll-margin-top:16px}

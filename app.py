@@ -14,12 +14,12 @@ from zoneinfo import ZoneInfo
 import ephem
 from flask import Flask, abort, render_template, request
 
-from data import EVENTS, PLACES, QUESTION, SKIES, SOURCE, VIEWS
+from data import CITY_SITES, EVENTS, PLACES, QUESTION, SKIES, SOURCE, VIEWS
 
 app = Flask(__name__)
 KST = ZoneInfo("Asia/Seoul")
 cache = {}
-locks = {"weather": Lock(), "rank": Lock()}
+locks = {"city": Lock(), "weather": Lock(), "rank": Lock()}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -80,28 +80,31 @@ def mentions():
     names = {name.replace(" ", "").casefold(): key for key, (name, _, _) in PLACES.items()}
     entities = {e["id"]: ids.get(e["id"]) or names.get(e["name"].replace(" ", "").casefold())
                 for e in data["entities"]}
+    models = {m["model_id"]: m["name"] for m in data.get("models", [])}
+    labels = []
     answers = []
     for r in data["responses"]:
         if r["status"] == "ok" and r["week_start"] == data["week_start"]:
+            labels.append(models.get(r.get("model_id"), f"답변 {len(labels)+1}"))
             answers.append({entities.get(e["id"], ids.get(e["id"])) for e in r["entities"]
                             if e["role"] == "answer"} - {None})
     if not any(answers):
         raise ValueError("no usable results")
     matched = set(entities.values()).union(*answers) - {None}
-    return dict(week=week, total=len(answers),
+    return dict(week=week, total=len(answers), rows=list(zip(labels, answers)),
                 counts={k: sum(k in a for a in answers) for k in matched},
                 pairs={(t, v): sum(t in a and v in a for a in answers)
                        for v, spot in VIEWS.items() for t in spot["targets"] if t in matched and v in matched})
 
 
-def weather():
-    latitudes, longitudes = zip(*(site["coords"] for site in SKIES.values()))
+def weather(sites=SKIES):
+    latitudes, longitudes = zip(*(site["coords"] for site in sites.values()))
     qs = urlencode(dict(latitude=",".join(map(str,latitudes)), longitude=",".join(map(str,longitudes)),
                         hourly="cloud_cover", timezone="Asia/Seoul", forecast_days=5))
     result = fetch("https://api.open-meteo.com/v1/forecast?" + qs)
     out = {}
-    for key, row in zip(SKIES, result, strict=True):
-        lat, lon = SKIES[key]["coords"]
+    for key, row in zip(sites, result, strict=True):
+        lat, lon = sites[key]["coords"]
         if abs(row["latitude"] - lat) > .25 or abs(row["longitude"] - lon) > .25 or row["utc_offset_seconds"] != 32400:
             raise ValueError("location")
         hours = row["hourly"]
@@ -142,15 +145,32 @@ def status(event, now):
     return start, end, "예정" if now < start else "진행 시간대" if now < end else "종료"
 
 
+def forecast(now, spot):
+    clouds, stale = cached("city", now.date(), lambda: (now, weather(CITY_SITES)), 1800)
+    if not clouds:
+        return [], None, True
+    updated, sites = clouds
+    days = []
+    for offset in range(2):
+        day = now.date() + timedelta(days=offset)
+        values = [sites[spot].get(f"{day}T{hour}:00") if offset or hour >= now.hour else None
+                  for hour in range(19, 24)]
+        days.append((day, values, min((x for x in values if x is not None), default=None)))
+    return days, updated, stale
+
+
+@app.get("/stars", defaults={"section": "stars"})
+@app.get("/fireworks", defaults={"section": "fire"})
+@app.get("/place/<place>", endpoint="place")
 @app.get("/")
-def index():
+def index(place=None, section=None):
     now = datetime.now(KST)
-    mode = request.args.get("mode", "city")
+    mode = "city" if place else section or request.args.get("mode", "city")
     ctx = dict(mode=mode, places=PLACES, views=VIEWS, source=SOURCE, now=now)
     if mode == "city":
-        reverse = request.args.get("from") == "spot"
+        reverse = place in VIEWS if place else request.args.get("from") == "spot"
         options = list(VIEWS) if reverse else ["tower", "bridge", "ddp"]
-        focus = request.args.get("pick", options[0])
+        focus = place or request.args.get("pick", options[0])
         if focus not in options:
             abort(404)
         choices = VIEWS[focus]["targets"] if reverse else [v for v in VIEWS if focus in VIEWS[v]["targets"]]
@@ -163,12 +183,23 @@ def index():
                 pair = (k, focus) if reverse else (focus, k)
                 return data["pairs"].get(pair, -1), data["counts"].get(k, -1)
             choices = sorted(choices, key=relevance, reverse=True)
+        # 같은 답변에 안 나온 조망 조합을 먼저 소개하고 목록 순서는 그대로 둔다.
+        candidate = None
+        if data and data["counts"].get(focus):
+            candidate = next((k for k in choices if relevance(k)[0] == 0 and data["counts"].get(k)), None)
+        feature = request.args.get("view", candidate or choices[0])
+        if feature not in choices:
+            abort(404)
+        spot = focus if reverse else feature
+        days, updated, stale = forecast(now, spot)
+        ctx.update(feature=feature, spot_id=spot, gap=feature == candidate,
+                   days=days, updated=updated, stale=stale)
         previous = request.args.get("previous")
         title = VIEWS[focus]["name"] + "에서 보이는 곳" if reverse else PLACES[focus][0] + " 전망 명소"
         description = " · ".join(PLACES[k][0] if reverse else VIEWS[k]["name"] for k in choices)
         description += " | GenRank.com 야경 추천과 조망 자료를 비교하고 지도에서 촬영 위치를 찾아보세요."
         ctx.update(reverse=reverse, options=options, focus=focus, choices=choices, live=data, failed=failed,
-                   swap=previous if previous in choices else choices[0])
+                   swap=previous if previous in choices else feature)
     elif mode == "stars":
         first = now.date()
         nights = [first + timedelta(days=i) for i in range(4)]

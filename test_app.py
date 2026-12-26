@@ -13,6 +13,7 @@ import app
 @pytest.fixture
 def client(monkeypatch):
     app.cache.clear()
+    monkeypatch.setattr(app, "forecast", lambda now, spot: ([], None, True))
     monkeypatch.delenv("GENRANK_API_KEY", raising=False)
     return app.app.test_client()
 
@@ -60,13 +61,14 @@ def test_live_counts_and_cache(client, monkeypatch):
     monkeypatch.setenv("GENRANK_API_KEY","demo-key")
     monkeypatch.setattr(app,"fetch",fake)
     page = client.get("/").text
-    assert page.index("낙산공원 성곽길") < page.index("응봉산 팔각정")
+    assert page.index("<h3>낙산공원 성곽길</h3>") < page.index("<h3>응봉산 팔각정</h3>")
     assert "2026-12-20 주간 답변 1건 중 N서울타워 언급 1건" in page
     assert "서울 낙산공원 성곽길 언급 1건 · 두 곳 동시 언급 1건" in page and "demo-key" not in page
     client.get("/")
     assert len(calls)==1
     monkeypatch.setattr(app,"fetch", lambda *a: (_ for _ in ()).throw(HTTPError("x",429,"quota",{},None)))
     app.cache.clear()
+    monkeypatch.setattr(app, "forecast", lambda now, spot: ([], None, True))
     assert "API 갱신 실패" in client.get("/").text
 
 
@@ -210,7 +212,7 @@ def test_pair_order_and_shared_pages(client, monkeypatch):
         week="2026-12-20", total=6, counts=dict(tower=3, eung=3, wall=2, ddp=2),
         pairs={("tower","eung"):0, ("tower","wall"):1, ("ddp","wall"):2}))
     city = client.get("/").text
-    assert city.index("낙산공원 성곽길") < city.index("응봉산 팔각정")
+    assert city.index("<h3>낙산공원 성곽길</h3>") < city.index("<h3>응봉산 팔각정</h3>")
     assert "두 곳 동시 언급 0건" in city
     reverse = client.get("/?from=spot&pick=wall").text
     assert "낙산공원 성곽길에서 보이는 곳 · 밤자리" in reverse
@@ -221,3 +223,40 @@ def test_pair_order_and_shared_pages(client, monkeypatch):
         page = client.get("/?mode=" + mode, base_url="https://example.org").text
         assert f'property="og:image" content="https://example.org/static/{mode}.jpg"' in page
         assert client.get(f"/static/{mode}.jpg").mimetype == "image/jpeg"
+
+
+def test_plan_and_place_links(client, monkeypatch):
+    monkeypatch.setenv("GENRANK_API_KEY", "test")
+    rows = [("A", {"tower", "eung"}), ("B", {"wall"})]
+    data = dict(week=date(2026, 12, 20), total=2, rows=rows,
+                counts=dict(tower=1, eung=1, wall=1),
+                pairs={("tower", "eung"): 1, ("tower", "wall"): 0})
+    monkeypatch.setattr(app, "mentions", lambda: data)
+    page = client.get("/place/tower").text
+    assert "함께 나온 답변 0건" in page and "낙산공원 성곽길 주변" in page
+    assert "AI 답변 2건 대조하기" in page and '<td class="found">언급</td>' in page
+    assert 'data-url="/place/tower?view=wall"' in page
+    assert "/place/tower?view=eung#plan" in page and "genrank.com/ko-kr/e/" in page
+    assert "응봉산 팔각정 주변" in client.get("/place/tower?view=eung").text
+    assert client.get("/place/tower?view=beach").status_code == 404
+    assert client.get("/place/missing").status_code == 404
+    for key in app.PLACES:
+        assert f'rel="canonical" href="http://localhost/place/{key}"' in client.get("/place/" + key).text
+    monkeypatch.setattr(app, "weather", lambda: {})
+    assert "관측 조건 비교" in client.get("/stars").text
+    assert "불꽃축제 일정" in client.get("/fireworks").text
+    data["counts"]["wall"] = 0
+    assert "함께 나온 답변 0건" not in client.get("/").text
+
+
+def test_city_forecast_midnight_and_failure(monkeypatch, clock):
+    app.cache.clear()
+    mock = Mock(side_effect=[{"wall": {"2026-12-26T21:00": 1, "2026-12-26T23:00": 9,
+                                       "2026-12-27T20:00": 0}}, OSError()])
+    monkeypatch.setattr(app, "weather", mock)
+    days, updated, failed = app.forecast(clock.at, "wall")
+    assert not failed and updated == clock.at
+    assert days[0][1] == [None, None, None, None, 9] and days[1][2] == 0
+    clock.at += timedelta(minutes=20)
+    days, original, failed = app.forecast(clock.at, "wall")
+    assert failed and original == updated and days[0][2] == 0 and days[1][2] is None
