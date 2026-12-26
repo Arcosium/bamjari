@@ -1,0 +1,207 @@
+from datetime import date, datetime, timedelta
+from email.utils import parsedate_to_datetime
+from http.client import HTTPException
+import json
+import math
+import os
+from threading import Lock
+from time import monotonic
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from zoneinfo import ZoneInfo
+
+import ephem
+from flask import Flask, abort, render_template, request
+
+from data import EVENTS, PLACES, QUESTION, SKIES, SOURCE, VIEWS
+
+app = Flask(__name__)
+KST = ZoneInfo("Asia/Seoul")
+cache = {}
+locks = {"weather": Lock(), "rank": Lock()}
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def fetch(url, headers=None):
+    open_url = build_opener(NoRedirect).open if headers else urlopen
+    with open_url(Request(url, headers=headers or {}), timeout=5) as response:
+        return json.load(response)
+
+
+def retry_delay(exc, name):
+    code = exc.code if isinstance(exc, HTTPError) else None
+    if code in (429, 503):
+        delay = str((exc.headers or {}).get("Retry-After", "")).strip()
+        try:
+            if delay.isascii() and delay.isdigit():
+                seconds = int(delay)
+            else:
+                seconds = (parsedate_to_datetime(delay) - datetime.now(KST)).total_seconds()
+            if seconds > 0:
+                return min(seconds, 31 * 86400)
+        except (ValueError, TypeError, OverflowError):
+            pass
+    if name == "rank" and (not isinstance(exc, (OSError, HTTPException))
+                           or (code and 300 <= code < 500 and code not in (408, 429))):
+        now = datetime.now(KST)
+        midnight = datetime.combine(now.date() + timedelta(days=1), datetime.min.time(), KST)
+        return (midnight - now).total_seconds()
+    return 300
+
+
+def cached(name, key, loader, ttl):
+    with locks[name]:
+        old_key, until, value, failed = cache.get(name, (None, 0, None, False))
+        if until <= monotonic() or (key != old_key and not failed):
+            try:
+                value = loader()
+                failed = False
+            except (OSError, HTTPException, ValueError, TypeError, KeyError, AttributeError, IndexError) as exc:
+                ttl = retry_delay(exc, name)
+                if failed and name == "rank":
+                    ttl = max(ttl, 3600)
+                failed = True
+            cache[name] = (key, monotonic() + ttl, value, failed)
+        return value, failed
+
+
+def mentions():
+    url = f"https://www.genrank.com/api/v2/questions/{QUESTION}/results?language=ko"
+    data = fetch(url, {"Authorization": "Bearer " + os.environ["GENRANK_API_KEY"]})
+    if data["question"]["slug"] != QUESTION or data["question"]["status"] != "active":
+        raise ValueError("question")
+    week = date.fromisoformat(data["week_start"])
+    ids = {uid: key for key, (_, _, uid) in PLACES.items()}
+    names = {name.replace(" ", "").casefold(): key for key, (name, _, _) in PLACES.items()}
+    entities = {e["id"]: ids.get(e["id"]) or names.get(e["name"].replace(" ", "").casefold())
+                for e in data["entities"]}
+    answers = []
+    for r in data["responses"]:
+        if r["status"] == "ok" and r["week_start"] == data["week_start"]:
+            answers.append({entities.get(e["id"], ids.get(e["id"])) for e in r["entities"]
+                            if e["role"] == "answer"} - {None})
+    if not any(answers):
+        raise ValueError("no usable results")
+    matched = set(entities.values()).union(*answers) - {None}
+    return dict(week=week, total=len(answers),
+                counts={k: sum(k in a for a in answers) for k in matched},
+                pairs={(t, v): sum(t in a and v in a for a in answers)
+                       for v, spot in VIEWS.items() for t in spot["targets"] if t in matched and v in matched})
+
+
+def weather():
+    latitudes, longitudes = zip(*(site["coords"] for site in SKIES.values()))
+    qs = urlencode(dict(latitude=",".join(map(str,latitudes)), longitude=",".join(map(str,longitudes)),
+                        hourly="cloud_cover", timezone="Asia/Seoul", forecast_days=5))
+    result = fetch("https://api.open-meteo.com/v1/forecast?" + qs)
+    out = {}
+    for key, row in zip(SKIES, result, strict=True):
+        lat, lon = SKIES[key]["coords"]
+        if abs(row["latitude"] - lat) > .25 or abs(row["longitude"] - lon) > .25 or row["utc_offset_seconds"] != 32400:
+            raise ValueError("location")
+        hours = row["hourly"]
+        out[key] = {t: round(v) for t, v in zip(hours["time"], hours["cloud_cover"], strict=True)
+                    if type(v) in (float, int) and 0 <= v <= 100}
+    return out
+
+
+def observe(coords, night, clouds, now):
+    observer = ephem.Observer()
+    observer.lat, observer.lon = map(str, coords)
+    observer.pressure = 0
+    center = ephem.FixedBody()
+    center._ra, center._dec = ephem.hours("17:45:40"), ephem.degrees("-29:00:28")
+    center._epoch = ephem.J2000
+    hours = []
+    for offset in range(18, 31):
+        local = datetime.combine(night, datetime.min.time(), KST) + timedelta(hours=offset)
+        if local < now:
+            continue
+        observer.date = local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+        if math.degrees(ephem.Sun(observer).alt) > -18:
+            continue
+        moon = ephem.Moon(observer)
+        center.compute(observer)
+        cloud = clouds.get(local.strftime("%Y-%m-%dT%H:00"))
+        moon_up = moon.alt > 0
+        phase = round(moon.phase)
+        hours.append(dict(at=local, cloud=cloud, moon_up=moon_up, phase=phase,
+                          core=math.degrees(center.alt) >= 10,
+                          cost=None if cloud is None else cloud + (phase / 2 if moon_up else 0)))
+    return hours
+
+
+def status(event, now):
+    start = datetime.fromisoformat(event["start"]).replace(tzinfo=KST)
+    end = start + timedelta(minutes=event["minutes"])
+    return start, end, "예정" if now < start else "진행 시간대" if now < end else "종료"
+
+
+@app.get("/")
+def index():
+    now = datetime.now(KST)
+    mode = request.args.get("mode", "city")
+    ctx = dict(mode=mode, places=PLACES, views=VIEWS, source=SOURCE, now=now)
+    if mode == "city":
+        reverse = request.args.get("from") == "spot"
+        options = list(VIEWS) if reverse else ["tower", "bridge", "ddp"]
+        focus = request.args.get("pick", options[0])
+        if focus not in options:
+            abort(404)
+        choices = VIEWS[focus]["targets"] if reverse else [v for v in VIEWS if focus in VIEWS[v]["targets"]]
+        data, failed = None, False
+        if os.getenv("GENRANK_API_KEY"):
+            sunday = now.date() - timedelta(days=(now.weekday()+1) % 7)
+            data, failed = cached("rank", sunday, mentions, 86400)
+        if data:
+            def relevance(k):
+                pair = (k, focus) if reverse else (focus, k)
+                return data["pairs"].get(pair, -1), data["counts"].get(k, -1)
+            choices = sorted(choices, key=relevance, reverse=True)
+        previous = request.args.get("previous")
+        title = VIEWS[focus]["name"] + "에서 보이는 곳" if reverse else PLACES[focus][0] + " 전망 명소"
+        description = " · ".join(PLACES[k][0] if reverse else VIEWS[k]["name"] for k in choices)
+        description += " | GenRank.com 야경 추천과 조망 자료를 비교하고 지도에서 촬영 위치를 찾아보세요."
+        ctx.update(reverse=reverse, options=options, focus=focus, choices=choices, live=data, failed=failed,
+                   swap=previous if previous in choices else choices[0])
+    elif mode == "stars":
+        first = now.date()
+        nights = [first + timedelta(days=i) for i in range(4)]
+        if now.hour < 6:
+            nights.insert(0, first - timedelta(days=1))
+        try:
+            night = date.fromisoformat(request.args.get("night", first.isoformat()))
+        except ValueError:
+            abort(400)
+        if night not in nights:
+            ctx["expired"] = night
+            night = first
+        clouds, failed = cached("weather", now.date(), weather, 1800)
+        results = []
+        for key, sky in SKIES.items():
+            hours = observe(sky["coords"], night, (clouds or {}).get(key, {}), now)
+            best = min((h for h in hours if h["cost"] is not None), key=lambda h:h["cost"], default=None)
+            results.append(dict(**sky, hours=hours, best=best))
+        results.sort(key=lambda r: r["best"]["cost"] if r["best"] else math.inf)
+        title = f"{night:%m월 %d일} 별과 은하수 관측 시간"
+        description = "영양 반딧불이생태공원과 강릉 안반데기의 시간별 구름, 달빛, 은하 중심 고도를 비교하세요."
+        ctx.update(results=results, night=night, nights=nights, failed=failed)
+    elif mode == "fire":
+        focus = request.args.get("pick", "jumunjin")
+        if focus not in EVENTS:
+            abort(404)
+        times = {k: status(v, now) for k, v in EVENTS.items()}
+        event = EVENTS[focus]
+        label = "관람 장소" if event["launch"] else "행사 장소"
+        ctx.update(events=EVENTS, times=times, focus=focus, event=event, area_label=label)
+        title = event["name"]
+        start, _, state = times[focus]
+        description = f"{start:%Y년 %m월 %d일} · {state} · {label} {' · '.join(event['areas'])}. {event['note']}"
+    else:
+        abort(404)
+    return render_template("index.html", title=title, description=description, **ctx)

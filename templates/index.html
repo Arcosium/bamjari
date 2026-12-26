@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} · 밤자리</title>
+<meta name="description" content="{{description}}">
+<meta property="og:title" content="{{title}} · 밤자리">
+<meta property="og:description" content="{{description}}">
+<meta property="og:type" content="website">
+<meta property="og:image" content="{{url_for('static',filename=mode ~ '.jpg',_external=True)}}">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="{{url_for('static',filename='style.css')}}">
+<script defer src="{{url_for('static',filename='night.js')}}"></script>
+{% macro navlink(href, text, selected) -%}
+<a href="{{href}}" {% if selected %}aria-current="page"{% endif %}>{{text}}</a>
+{%- endmacro %}
+{% macro maplink(place) -%}
+<a class="go" href="https://map.kakao.com/link/search/{{place|urlencode}}" target="_blank" rel="noopener" aria-label="{{place}} 카카오맵에서 열기">지도 보기 ↗</a>
+{%- endmacro %}
+{% macro credit(url, label) -%}
+<a class="credit" href="{{url}}" target="_blank" rel="noopener">{{label}} ↗</a>
+{%- endmacro %}
+<body data-mode="{{mode}}" data-scene="{{focus|default('sky')}}">
+<a href="#main" class="skip">본문 바로가기</a>
+<header><div class="wrap top">
+<a class="brand" href="/"><svg width="36" height="34" viewBox="0 0 36 34" aria-hidden="true"><path d="M2 29L14 12L24 26M20 20L25 14L35 29H2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="#ff906f" d="M24 0L26 6L32 8L26 10L24 16L22 10L16 8L22 6Z"/></svg>밤자리</a>
+<nav aria-label="야경 종류">
+{{navlink('/', '도심 야경', mode=='city')}}{{navlink('/?mode=stars','별과 은하수',mode=='stars')}}{{navlink('/?mode=fire','불꽃놀이',mode=='fire')}}
+</nav>
+<button id="share" type="button">공유 <svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.6"><path d="M10 13V2m-5 5 5-5 5 5M3 10v8h14v-8"/></svg></button>
+</div></header>
+<main id="main">
+<div class="vista">
+<canvas aria-hidden="true"></canvas>
+<div class="wrap hero">
+{% if mode=='city' %}
+<p>{{credit(source,'출처: GenRank.com')}} · 2026.12.20</p>
+<h1>{% if reverse %}여기서 어디까지<br>보일까요?{% elif focus=='tower' %}1위는 6위에서<br>찍으세요.{% elif focus=='bridge' %}광안대교를 담으려면<br>해변에 서세요.{% else %}성곽 너머로<br>DDP를 찾아요.{% endif %}</h1>
+<p>보고 싶은 곳과 서 있을 곳을 연결합니다.</p>
+{% elif mode=='stars' %}
+<p>경북 영양 · 강원 강릉</p>
+<h1>별이 잘 보이는<br>시간을 찾아요.</h1><p>구름과 달빛이 적은 시간대를 비교하세요.</p>
+{% else %}
+<p>강릉 · 부산 · 서울</p>
+<h1>불꽃이 피는 곳,<br>바라보는 곳.</h1><p>축제 날짜와 관람 장소를 함께 확인하세요.</p>
+{% endif %}
+</div></div>
+<div class="wrap">
+{% if mode == 'city' %}
+<section class="picker">
+<div class="heading"><h2>{{'어디에 서 있나요?' if reverse else '무엇을 보고 싶나요?'}}</h2>
+<a href="/?from={{'target' if reverse else 'spot'}}&amp;pick={{swap}}&amp;previous={{focus}}" class="swap">⇄ {{'명소로 찾기' if reverse else '관람지로 찾기'}}</a></div>
+<nav class="options" aria-label="장소">
+{% for k in options %}{{navlink('/?from=' ~ ('spot' if reverse else 'target') ~ '&pick=' ~ k,views[k].name if reverse else places[k][0],focus==k)}}{% endfor %}
+</nav></section>
+<div class="heading"><h2>{{views[focus].name ~ '에서 보이는 곳' if reverse else places[focus][0] ~ '가 보이는 곳'}}</h2>
+<span class="count">{{choices|length}}곳</span></div>
+{% if live %}
+<p class="muted">{{credit(source, 'GenRank.com API')}} · {{live.week}} 주간 답변 {{live.total}}건{% if focus in live.counts %} 중 {{places[focus][0]}} 언급 {{live.counts[focus]}}건{% else %} · {{places[focus][0]}} 집계 불가{% endif %}{% if failed %} · 마지막 저장본{% endif %}</p>
+{% endif %}
+{% for k in choices %}
+{% set t, v = (k,focus) if reverse else (focus,k) %}
+{% set spot = views[v] %}
+<article class="result">
+<div class="location"><p class="tag">{{'명소' if reverse else spot.region}} · {{places[k][1]}}위</p>
+<h3>{{places[k][0] if reverse else spot.name}}</h3>
+{% if reverse %}<a href="/?pick={{k}}&amp;previous={{focus}}" class="credit">다른 관람지 찾기 →</a>{% endif %}</div>
+<div><p>{{spot.text}}</p><p class="muted">{{spot.via}} · {{credit(spot.source,'조망 근거')}}</p>
+{% if live %}<p class="tag">{% if k in live.counts %}{{places[k][0]}} 언급 {{live.counts[k]}}건{% else %}집계 불가{% endif %}
+{%- if (t,v) in live.pairs %} · 두 곳 동시 언급 {{live.pairs[t,v]}}건{% endif %}</p>{% endif %}</div>
+{{maplink(spot.name)}}
+</article>
+{% endfor %}
+<div class="notes">{{credit(source,'출처: GenRank.com')}} · ‘야경 예쁜 명소 어디야?’
+<p>2026.12.20 공개 순위는 4주간의 점수를 기준으로 합니다. 상위 10곳 중 조망을 확인한 곳만 골랐습니다.</p>
+{% if live %}<p>{{'마지막 저장본 · 갱신 실패' if failed else 'API 응답'}} · 한 주 동안 두 곳이 함께 나온 횟수로 정렬합니다. 동률이면 더 자주 언급된 장소가 먼저 나옵니다.</p>
+{% if focus == 'wall' or 'wall' in choices %}<p>성곽길(8위)의 언급 수에는 낙산공원(2위)을 포함하지 않습니다.</p>{% endif %}
+{% else %}{{'API 갱신 실패' if failed else 'API 미연결'}} · 공개 기록으로 표시 중입니다.{% endif %}</div>
+{% elif mode=='stars' %}
+<section class="picker" data-night="{{night}}">
+{% if expired %}<p role="status">{{expired}}은 예보 기간을 벗어나 오늘 밤을 표시합니다.</p>{% endif %}
+<div class="heading"><h2>어느 밤에 떠나세요?</h2><span>한국 시간</span></div>
+<nav class="options" aria-label="저녁 기준 날짜">
+{% for d in nights %}{{navlink('/?mode=stars&night=' ~ d, '지금 새벽' if d < now.date() else d.strftime('%m.%d') ~ ' (' ~ '월화수목금토일'[d.weekday()] ~ ')', night==d)}}{% endfor %}</nav>
+</section>
+<div class="heading"><h2>관측 조건 비교</h2><span>{{night.month}}월 {{night.day}}일 저녁부터 다음 날 새벽</span></div>
+{% if failed %}<p role="status">예보 갱신이 지연되어 저장된 구름 자료만 씁니다. 자료가 없으면 관측 시각을 추천하지 않습니다.</p>{% endif %}
+{% for r in results %}
+<article class="result stars">
+<div><p class="tag">{{'비교 1순위' if loop.first and r.best and results[1].best and r.best.cost < results[1].best.cost else '관측지'}}</p><h3>{{r.name}}</h3>
+<p class="muted">{{credit(r.source,'주변 조명 근거')}}</p></div>
+<div>
+{% if r.best %}{% set b = r.best %}
+<strong>{{b.at.strftime('%m.%d %H시')}} · 구름 {{b.cloud}}% · 달 {{'밝은 면 ' ~ b.phase ~ '%' if b.moon_up else '지평선 아래'}}</strong>
+<p>{{'구름이 많아 관측이 어렵습니다.' if b.cloud >= 70 else '비교 시간 중 구름과 달빛의 영향이 가장 적습니다.'}}</p>
+{% else %}<p>{{'구름 자료 없음 · 추천 보류' if r.hours else '남은 관측 시간이 없습니다. 다음 밤을 선택하세요.'}}</p>{% endif %}
+<p class="muted">{{r.light}}</p>
+{% if r.hours %}
+<details><summary>시간별 구름 · 달빛 · 은하수</summary>
+<table><thead><tr><th>시각</th><th>구름</th><th>달의 밝은 면</th><th>은하 중심</th></tr></thead>
+<tbody>{% for h in r.hours %}<tr><td>{{h.at.strftime('%H시')}}</td><td>{{h.cloud ~ '%' if h.cloud != none else '없음'}}</td><td>{{h.phase ~ '%' if h.moon_up else '아래'}}</td><td>{{'10° 이상' if h.core else '낮음'}}</td></tr>{% endfor %}</tbody></table></details>
+{% endif %}</div>
+{{maplink(r.name)}}</article>
+{% endfor %}
+<div class="notes">{{credit('https://open-meteo.com/','예보 Open-Meteo')}} · {{credit('https://creativecommons.org/licenses/by/4.0/','CC BY 4.0')}} · PyEphem 천문 계산
+<p>태양 고도가 −18° 이하인 매시 정각을 비교합니다. 구름 비율에 달이 떠 있을 때만 밝은 면의 비율 절반을 더해 값이 낮은 순으로 골랐습니다. 같은 값이면 이른 시각부터 표시합니다.</p>
+<p>은하 중심 고도는 별도 표시합니다. 광공해는 지역 특성으로만 안내하며 현장 조도, 산 능선, 도로 통제는 반영하지 않습니다.</p></div>
+{% else %}
+<section class="picker"><div class="heading"><h2>불꽃축제 일정</h2><span>한국 시간</span></div>
+<nav class="options" aria-label="축제">{% for k, label in [('jumunjin','강릉'),('busan','부산'),('seoul','서울')] %}{{navlink('/?mode=fire&pick=' ~ k,label ~ ' · ' ~ times[k][2],focus==k)}}{% endfor %}</nav></section>
+{% set start, end, state = times[focus] %}
+<div class="heading"><h2>{{event.name}}</h2><span class="count">{{state}}</span></div>
+<article class="result"><div><p class="tag">{{start.strftime('%Y.%m.%d')}} {{'월화수목금토일'[start.weekday()]}}요일</p>
+<h3>{{start.strftime('%H:%M')}} ~ {{end.strftime('%H:%M')}}{{'경' if focus=='jumunjin' else ''}}</h3></div>
+<div>{% if event.launch %}<p><b>불꽃 연출</b>　{{event.launch}}</p>{% endif %}<p><b>{{area_label}}</b>　{{event.areas|join(' · ')}}</p><p class="muted">{{event.note}}</p></div>
+{{credit(event.source,'공식 안내')}}</article>
+{% if focus=='busan' %}<p><a class="swap" href="/?pick=bridge">축제가 없는 날 광안대교 보기 →</a></p>{% endif %}
+<div class="notes">2026.12.26 공지 확인 · 종료한 행사는 지난 기록입니다. 다음 회차 일정으로 반복하지 않습니다. 행사 변경과 출입 통제는 출발 전 주최 측 공지를 확인하세요.</div>
+{% endif %}
+</div>
+</main>
+<footer><div class="wrap">{{credit(source,'출처: GenRank.com')}} <span>· 도심 순위만 해당</span></div></footer>
+<dialog><form method="dialog"><label>현재 선택 링크<input readonly></label><button>닫기</button></form></dialog>
+<div id="notice" role="status"></div>
+</body></html>

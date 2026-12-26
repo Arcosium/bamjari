@@ -1,0 +1,223 @@
+from datetime import date, datetime, timedelta
+from http.client import BadStatusLine, HTTPMessage, IncompleteRead
+from io import BytesIO
+from urllib.error import HTTPError
+from urllib.request import HTTPSHandler
+from urllib.response import addinfourl
+from unittest.mock import Mock
+
+import pytest
+import app
+
+
+@pytest.fixture
+def client(monkeypatch):
+    app.cache.clear()
+    monkeypatch.delenv("GENRANK_API_KEY", raising=False)
+    return app.app.test_client()
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    class Clock(datetime):
+        at = datetime(2026, 12, 26, 23, 50, tzinfo=app.KST)
+
+        @classmethod
+        def now(cls, tz):
+            return cls.at.astimezone(tz)
+
+    monkeypatch.setattr(app, "datetime", Clock)
+    monkeypatch.setattr(app, "monotonic", lambda: Clock.at.timestamp())
+    return Clock
+
+
+def test_views_and_invalid_requests(client):
+    home = client.get("/").text
+    assert "응봉산 팔각정" in home and "6위" in home and "API 미연결" in home
+    reverse = client.get("/?from=spot&pick=wall").text
+    assert "N서울타워" in reverse and "DDP" in reverse
+    assert "서울 종로구 ·" not in reverse and "명소 · 7위" in reverse
+    assert "서울 성동구 · 1위" not in client.get("/?from=spot&pick=eung").text
+    assert "서울 성동구 · 6위" in home
+    assert 'pick=wall&amp;previous=ddp' in client.get("/?pick=ddp").text
+    assert 'pick=ddp&amp;previous=wall' in client.get("/?from=spot&pick=wall&previous=ddp").text
+    assert 'pick=tower&amp;previous=wall' in client.get("/?from=spot&pick=wall&previous=bridge").text
+    assert "광안리해수욕장" in client.get("/?pick=bridge").text
+    assert client.get("/?pick=wrong").status_code == 404
+    assert client.get("/?mode=stars&night=bad").status_code == 400
+    assert client.get("/?mode=fire&pick=unknown").status_code == 404
+
+
+def test_live_counts_and_cache(client, monkeypatch):
+    calls = []
+    def fake(url, headers):
+        assert headers["Authorization"] == "Bearer demo-key"
+        calls.append(url)
+        return dict(question=dict(slug=app.QUESTION, status="active"), week_start="2026-12-20",
+                    entities=[dict(id="1", name="N서울타워"), dict(id="2", name="서울 낙산공원 성곽길")],
+                    responses=[dict(status="ok", week_start="2026-12-20", entities=[
+                        dict(id=i, role="answer") for i in ("1", "2", "2", "unknown")]),dict(status="failed")])
+    monkeypatch.setenv("GENRANK_API_KEY","demo-key")
+    monkeypatch.setattr(app,"fetch",fake)
+    page = client.get("/").text
+    assert page.index("낙산공원 성곽길") < page.index("응봉산 팔각정")
+    assert "2026-12-20 주간 답변 1건 중 N서울타워 언급 1건" in page
+    assert "서울 낙산공원 성곽길 언급 1건 · 두 곳 동시 언급 1건" in page and "demo-key" not in page
+    client.get("/")
+    assert len(calls)==1
+    monkeypatch.setattr(app,"fetch", lambda *a: (_ for _ in ()).throw(HTTPError("x",429,"quota",{},None)))
+    app.cache.clear()
+    assert "API 갱신 실패" in client.get("/").text
+
+
+def test_cloud_failure_and_time(client, monkeypatch):
+    def offline():
+        raise TimeoutError
+    monkeypatch.setattr(app, "weather", offline)
+    response = client.get("/?mode=stars")
+    assert "추천 보류" in response.text and "비교 1순위" not in response.text
+    now = datetime(2026,12,26,18,0,tzinfo=app.KST)
+    rows = app.observe((36.83,129.27),date(2026,12,26),{"2026-12-26T19:00":0},now)
+    assert rows[0]["at"].hour==19 and rows[0]["cost"]==0
+    assert rows[-1]["at"].day==27 and rows[-1]["cost"] is None
+    after = app.observe((36.83,129.27),now.date(),{},now+timedelta(minutes=61))
+    assert after[0]["at"].hour==20
+
+
+def test_fire_times(client, clock):
+    event=app.EVENTS["jumunjin"]
+    start=datetime(2027,1,1,tzinfo=app.KST)
+    assert app.status(event, start-timedelta(seconds=1))[2]=="예정"
+    assert app.status(event, start)[2]=="진행 시간대"
+    assert app.status(event, start+timedelta(minutes=20))[2]=="종료"
+    busan = client.get("/?mode=fire&pick=busan").text
+    assert "광안리해수욕장 · 이기대 · 해운대 일대" in busan
+    assert 'property="og:description" content="2026년 11월 07일 · 종료 · 행사 장소 광안리해수욕장' in busan
+    assert 'property="og:description" content="2027년 01월 01일 · 예정 · 관람 장소 주문진 행사장' in client.get("/?mode=fire").text
+    assert "동백섬" not in busan and "광안대교 앞 해상" not in busan
+
+
+def test_expired_link_and_weather_pairing(client, monkeypatch):
+    def fake(url):
+        assert "cloud_cover" in url
+        return [dict(latitude=lat, longitude=lon, utc_offset_seconds=32400,
+                     hourly=dict(time=["2026-12-26T20:00","2026-12-26T21:00"],cloud_cover=[n,None]))
+                for (lat,lon),n in [((36.83,129.27),21),((37.62,128.74),92)]]
+    monkeypatch.setattr(app,"fetch",fake)
+    assert app.weather()=={"park":{"2026-12-26T20:00":21},"hill":{"2026-12-26T20:00":92}}
+    assert "오늘 밤을 표시" in client.get("/?mode=stars&night=2001-01-01").text
+
+
+def test_equal_visible_moon_phases(client, monkeypatch, clock):
+    clock.at = datetime(2026, 12, 26, 3, 50, tzinfo=app.KST)
+    clear = {f"2026-12-26T0{h}:00": 0 for h in (4, 5, 6)}
+    monkeypatch.setattr(app, "weather", lambda: dict.fromkeys(app.SKIES, clear))
+    page = client.get("/?mode=stars&night=2026-12-25").text
+    assert page.count("12.26 04시 · 구름 0% · 달 밝은 면 95%") == 2
+    assert "비교 1순위" not in page
+
+
+@pytest.mark.parametrize("error", [IncompleteRead(b"partial"), BadStatusLine("invalid")])
+def test_midnight_outage(client, monkeypatch, clock, error):
+    monkeypatch.setenv("GENRANK_API_KEY", "test")
+    rank = dict(week="2026-12-20", total=1, counts={"eung": 1}, pairs={})
+    clouds = dict.fromkeys(app.SKIES, {"2026-12-27T04:00": 7})
+    for name, data in [("mentions", rank), ("weather", clouds)]:
+        monkeypatch.setattr(app, name, Mock(side_effect=[data, error, data]))
+    assert "API 응답" in client.get("/").text
+    assert "구름 7%" in client.get("/?mode=stars").text
+    clock.at += timedelta(minutes=20)
+    for _ in range(2):
+        assert "마지막 저장본" in client.get("/").text
+        page = client.get("/?mode=stars&night=2026-12-26").text
+        assert "예보 갱신이 지연" in page and "구름 7%" in page
+    assert app.mentions.call_count == app.weather.call_count == 2
+    clock.at += timedelta(minutes=5)
+    assert "API 응답" in client.get("/").text
+    assert "예보 갱신이 지연" not in client.get("/?mode=stars&night=2026-12-26").text
+    assert app.mentions.call_count == app.weather.call_count == 3
+
+
+def test_no_auth_redirect(monkeypatch):
+    headers = HTTPMessage()
+    headers["Location"] = "https://other.example/"
+    response = addinfourl(BytesIO(), headers, "https://api.example/", 302)
+    response.msg = "Found"
+    send = Mock(return_value=response)
+    monkeypatch.setattr(HTTPSHandler, "https_open", send)
+    with pytest.raises(HTTPError) as error:
+        app.fetch("https://api.example/", {"Authorization": "Bearer demo"})
+    assert error.value.code == 302 and send.call_count == 1
+
+
+@pytest.mark.parametrize("code,delay,wait", [
+    (429, "1200", 1200), (503, "23", 23), (503, "bad", 300),
+    (429, "0", 300), (429, "9999999999", 31 * 86400),
+    (503, "Sat, 26 Dec 2026 15:10:00 GMT", 1200),
+    (401, "", 600), (404, "", 600), (302, "", 600),
+])
+def test_retry_after(client, monkeypatch, clock, code, delay, wait):
+    monkeypatch.setenv("GENRANK_API_KEY", "test")
+    fetch = Mock(side_effect=HTTPError("x", code, "busy", {"Retry-After": delay}, None))
+    monkeypatch.setattr(app, "fetch", fetch)
+    client.get("/")
+    clock.at += timedelta(seconds=wait - 1)
+    assert "API 갱신 실패" in client.get("/").text and fetch.call_count == 1
+    clock.at += timedelta(seconds=1)
+    client.get("/")
+    assert fetch.call_count == 2
+    clock.at += timedelta(seconds=3599)
+    client.get("/")
+    assert fetch.call_count == 2
+
+
+def test_invalid_then_partial_rank(client, monkeypatch, clock):
+    monkeypatch.setenv("GENRANK_API_KEY", "test")
+    payload = dict(question=dict(slug=app.QUESTION, status="active"), week_start="2026-12-20",
+                   entities=[dict(id=1, name="남산서울타워"), dict(id=2, name="응봉산")],
+                   responses=[dict(status="ok", week_start="2026-12-20",
+                                   entities=[dict(id=i, role="answer") for i in (1, 2)])])
+    fetch = Mock(side_effect=[dict(payload, responses=[]), payload])
+    monkeypatch.setattr(app, "fetch", fetch)
+    assert "API 갱신 실패" in client.get("/").text
+    clock.at += timedelta(minutes=9)
+    assert "API 갱신 실패" in client.get("/").text and fetch.call_count == 1
+    clock.at += timedelta(minutes=1)
+    home = client.get("/").text
+    assert "응봉산 언급 1건" in home and "N서울타워 집계 불가" in home
+    page = client.get("/?from=spot&pick=eung").text
+    assert "집계 불가" in page and "언급 0건" not in page and "동시 언급" not in page
+    assert fetch.call_count == 2
+
+
+def test_separate_park_and_wall(client, monkeypatch):
+    monkeypatch.setenv("GENRANK_API_KEY", "test")
+    tower, wall = app.PLACES["tower"][2], app.PLACES["wall"][2]
+    payload = dict(question=dict(slug=app.QUESTION, status="active"), week_start="2026-12-20",
+                   entities=[dict(id=tower, name="새 이름"), dict(id=wall, name="서울 낙산공원 성곽길"),
+                             dict(id="park", name="낙산공원")],
+                   responses=[dict(status="ok", week_start="2026-12-20",
+                                   entities=[dict(id=i, role="answer") for i in (tower, "park")])])
+    monkeypatch.setattr(app, "fetch", Mock(return_value=payload))
+    page = client.get("/").text
+    assert "N서울타워 언급 1건" in page and "성곽길 언급 0건 · 두 곳 동시 언급 0건" in page
+    assert "4주간" in page and "한 주 동안" in page and "낙산공원(2위)" in page
+
+
+def test_pair_order_and_shared_pages(client, monkeypatch):
+    monkeypatch.setenv("GENRANK_API_KEY", "test")
+    monkeypatch.setattr(app, "mentions", lambda: dict(
+        week="2026-12-20", total=6, counts=dict(tower=3, eung=3, wall=2, ddp=2),
+        pairs={("tower","eung"):0, ("tower","wall"):1, ("ddp","wall"):2}))
+    city = client.get("/").text
+    assert city.index("낙산공원 성곽길") < city.index("응봉산 팔각정")
+    assert "두 곳 동시 언급 0건" in city
+    reverse = client.get("/?from=spot&pick=wall").text
+    assert "낙산공원 성곽길에서 보이는 곳 · 밤자리" in reverse
+    assert reverse.index("<h3>DDP</h3>") < reverse.index("<h3>N서울타워</h3>")
+    assert "해변에 서세요" in client.get("/?pick=bridge").text
+    monkeypatch.setattr(app, "weather", lambda: {})
+    for mode in ("city", "stars", "fire"):
+        page = client.get("/?mode=" + mode, base_url="https://example.org").text
+        assert f'property="og:image" content="https://example.org/static/{mode}.jpg"' in page
+        assert client.get(f"/static/{mode}.jpg").mimetype == "image/jpeg"
