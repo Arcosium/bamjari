@@ -1,6 +1,9 @@
 from datetime import date, datetime, timedelta
 from http.client import BadStatusLine, HTTPMessage, IncompleteRead
 from io import BytesIO
+from pathlib import Path
+import shutil
+import subprocess
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler
 from urllib.response import addinfourl
@@ -262,7 +265,7 @@ def test_city_forecast_midnight_and_failure(monkeypatch, clock):
     monkeypatch.setattr(app, "weather", mock)
     days, updated, failed = app.forecast(clock.at, "wall")
     assert not failed and updated == clock.at
-    assert days[0][1] == [None, None, None, None, 9] and days[1][2] == 0
+    assert days[0][1] == [None]*5 and days[0][2] is None and days[1][2] == 0
     clock.at += timedelta(minutes=20)
     days, original, failed = app.forecast(clock.at, "wall")
     assert failed and original == updated and days[0][2] == 0 and days[1][2] is None
@@ -309,14 +312,16 @@ def test_forecast_display(clock, monkeypatch):
                                        "2026-12-27T20:00": 0}}, OSError(), OSError()])
     monkeypatch.setattr(app, "weather", mock)
     page = client.get("/").text
-    assert '오늘</th>\n' + '<td>·</td>' * 4 + '<td class="least">9%</td>' in page
+    assert '오늘</th>\n' + '<td>·</td>' * 5 in page
     assert '내일</th>\n<td>80%</td><td class="least">0%</td>' in page
     assert "12.26 23:50 조회" in page
     clock.at += timedelta(minutes=20)
     page = client.get("/").text
     assert "12.26 23:50 조회" in page and "구름 예보 갱신 실패 · 마지막 저장본" in page
     app.cache.clear()
-    assert "구름 예보 갱신 실패 · 비교 보류" in client.get("/").text
+    page = client.get("/").text
+    assert "구름 예보 갱신 실패 · 비교 보류" in page
+    assert "<h2>지금은 시간을 고를 수 없어요</h2>" in page and 'href="">다시 조회</a>' in page
 
 
 def test_previous_week_independent_cache(client, monkeypatch, clock):
@@ -350,16 +355,19 @@ def test_previous_week_independent_cache(client, monkeypatch, clock):
         assert "지난주 비교 보류" in page and "AI 답변 2건 대조하기" in page
 
 
-def test_future_plan_slots(client, monkeypatch, clock):
-    now = clock.at
-    rows = [(now.date(), [None]*4+[0], 0), (now.date()+timedelta(days=1), [None,7,2,2,8], 2)]
-    monkeypatch.setattr(app, "forecast", lambda *args: (rows, now, False))
+def test_future_plan_slots(monkeypatch, clock):
+    app.cache.clear()
+    monkeypatch.delenv("GENRANK_API_KEY", raising=False)
+    client = app.app.test_client()
+    clouds = {"2026-12-26T23:00": 0, "2026-12-27T20:00": 7, "2026-12-27T21:00": 2,
+              "2026-12-27T22:00": 2, "2026-12-27T23:00": 8}
+    monkeypatch.setattr(app, "weather", Mock(side_effect=[{"eung": clouds}, OSError()]))
     page = client.get("/").text
     assert 'value="2026-12-27T21" data-cloud="2" selected>내일 21시' in page
     clock.at -= timedelta(hours=1)
     assert 'value="2026-12-26T23" data-cloud="0" selected>오늘 23시' in client.get("/").text
     assert 'value="2026-12-26T23"' not in page and 'value="2026-12-27T19"' not in page
-    monkeypatch.setattr(app, "forecast", lambda *args: (rows, now, True))
+    clock.at += timedelta(minutes=91)
     assert 'id="slot"' not in client.get("/").text
     assert "공유한 시각의 예보를 확인할 수 없어요" in client.get("/?at=2026-12-27T20").text
 
@@ -370,6 +378,24 @@ def test_prior_backoff(client, clock):
         clock.at += timedelta(seconds=elapsed)
         assert app.cached("prior", "week", load, 86400) == (None, True)
         assert load.call_count == calls
+
+
+def test_forecast_at_half_past(clock, monkeypatch):
+    app.cache.clear()
+    clock.at = clock.at.replace(hour=20, minute=30)
+    monkeypatch.delenv("GENRANK_API_KEY", raising=False)
+    monkeypatch.setattr(app, "weather", lambda sites: {"wall": {
+        f"2026-12-26T{hour}:00": cloud for hour, cloud in enumerate([21, 32, 46, 73], 20)
+    }})
+    page = app.app.test_client().get("/place/tower?view=wall").text
+    assert '오늘</th>\n<td>·</td><td>·</td><td class="least">32%</td>' in page
+    assert 'value="2026-12-26T20"' not in page and 'value="2026-12-26T21" data-cloud="32" selected' in page
+
+
+def test_night_js_syntax():
+    if not shutil.which("acorn"):
+        pytest.skip("Install Acorn CLI to check ES2017 syntax")
+    subprocess.run(["acorn", "--ecma2017", "--silent", Path(__file__).parent / "static/night.js"], check=True)
 
 
 def test_saved_plan_browser(client, monkeypatch, clock):
@@ -393,10 +419,24 @@ def test_saved_plan_browser(client, monkeypatch, clock):
             page.route("**/*", serve)
             page.clock.set_fixed_time(clock.at)
             url = "https://example.test/place/tower?view=wall"
-            page.add_init_script("Object.defineProperty(navigator,'share',{value:data=>window.shared=data.url})")
+            page.add_init_script("""
+                Object.defineProperty(navigator,'share',{value:data=>window.shared=data.url});
+                delete window.ResizeObserver;
+                // Chrome 55 returns an empty href for links in a template document.
+                const proto = HTMLAnchorElement.prototype;
+                const href = Object.getOwnPropertyDescriptor(proto, "href");
+                Object.defineProperty(proto, "href", {
+                    ...href, get() { return this.ownerDocument.defaultView ? href.get.call(this) : ""; }
+                });
+            """)
             page.goto(url)
             page.evaluate("""localStorage.setItem("bamjari.plan",JSON.stringify({id:"tower-eung",time:"2026-12-27T21",cloud:11}))""")
-            page.select_option("#slot", "2026-12-27T20")
+            assert page.inner_text("h1") == "낙산공원 성곽길"
+            assert page.locator(".weather button").count() == 5
+            assert page.locator(".weather td").all_text_contents() == ["·"]*5 + [f"{v}%" for v in values]
+            page.get_by_role("button", name="내일 20시 구름 8%").click()
+            assert page.input_value("#slot") == "2026-12-27T20"
+            assert page.locator('.weather button[aria-pressed="true"]').inner_text() == "8%"
             page.click("#save")
             assert page.locator("#book a:visible").count() == 2
             link = page.locator("#book a:visible").first
@@ -414,6 +454,7 @@ def test_saved_plan_browser(client, monkeypatch, clock):
             assert "구름 8% → 현재 예보 33%" in page.inner_text("#change")
             assert "내일 19시(1%)" in page.inner_text("#time")
             page.click("#better")
+            assert page.locator('.weather button[aria-pressed="true"]').inner_text() == "1%"
             assert page.input_value("#slot") == "2026-12-27T19"
             page.click("#invite")
             shared = page.evaluate("window.shared")
@@ -428,6 +469,16 @@ def test_saved_plan_browser(client, monkeypatch, clock):
             page.click("#book form button")
             page.goto(url + "&at=bad")
             assert "다른 시간" in page.inner_text("#change")
+            page.select_option("#slot", "2026-12-27T22")
+            page.select_option("#slot", "2026-12-27T19")
+            assert not page.inner_text("#change")
+            page.reload()
+            page.click("#save")
+            assert "저장한 내일 19시" in page.inner_text("#change")
+            page.reload()
+            assert "저장한 내일 19시" in page.inner_text("#change")
+            page.click("#saved")
+            page.locator("#plans button").first.click()
             page.goto(url)
             assert page.input_value("#slot") == "2026-12-27T20"
             page.select_option("#slot", "2026-12-27T22")
@@ -452,5 +503,71 @@ def test_saved_plan_browser(client, monkeypatch, clock):
             page.click("#save")
             assert "지난 시각" in page.inner_text("#change")
             assert page.evaluate("JSON.parse(localStorage.getItem('bamjari.plan'))[0].cloud") == 8
+            page.evaluate("""localStorage.setItem("bamjari.plan", JSON.stringify(
+                [JSON.parse(localStorage.getItem("bamjari.plan"))[0]]))""")
+            page.reload()
+            assert "다른 시간" in page.inner_text("#change")
+            page.click("#saved")
+            page.click("#plans button")
+            assert not page.inner_text("#change")
+        finally:
+            browser.close()
+
+
+def test_two_photographers(client, monkeypatch, clock):
+    from urllib.parse import urlsplit
+    playwright = pytest.importorskip("playwright.sync_api")
+    tomorrow = clock.at.date() + timedelta(days=1)
+    days = [(clock.at.date(), [None]*5, None), (tomorrow, [0, 30, 5, 5, None], 0)]
+    monkeypatch.setattr(app, "forecast", lambda *args: (days, clock.at, False))
+
+    def serve(route):
+        url = urlsplit(route.request.url)
+        response = client.get(url.path + "?" + url.query)
+        route.fulfill(status=response.status_code, content_type=response.content_type, body=response.data)
+
+    url = "https://example.test/place/tower?view=wall"
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            a, b = browser.new_page(), browser.new_page()
+            for page in (a, b):
+                page.set_default_timeout(3000)
+                page.route("**/*", serve)
+                page.clock.set_fixed_time(clock.at)
+                page.add_init_script("Object.defineProperty(navigator,'share',{value:data=>window.shared=data.url})")
+            a.goto(url)
+            a.click("#together")
+            assert a.is_disabled("#send")
+            for h in [22, 20, 21]:
+                a.click(f'.hours button[value$="T{h}"]')
+            a.click("#send")
+            invite = a.evaluate("window.shared")
+            assert invite == url + "#free=2026-12-27T20,2026-12-27T21,2026-12-27T22"
+            b.goto(invite)
+            assert b.locator(".hours .friend").count() == 3 and b.is_hidden("#single")
+            b.click('.hours button[value$="T19"]')
+            assert "겹치는 시간이 없어요" in b.inner_text("#match") and b.is_hidden("#keep")
+            b.click("#send")
+            assert b.evaluate("window.shared") == url + "#free=2026-12-27T19"
+            for h in [20, 22, 21]:
+                b.click(f'.hours button[value$="T{h}"]')
+            assert "3개 중 추천 · 내일 21시 · 구름 5%" in b.inner_text("#match")
+            b.click("#send")
+            reply = b.evaluate("window.shared")
+            assert reply == url + "&at=2026-12-27T21"
+            a.goto(reply)
+            assert a.input_value("#slot") == "2026-12-27T21"
+            b.click("#keep")
+            assert b.is_visible("#book") and "2026-12-27 21시" in b.inner_text("#plans")
+            assert not a.evaluate("localStorage.getItem('bamjari.plan')")
+            b.goto(url + "#free=bad,2026-12-26T19,2026-12-27T23")
+            b.wait_for_selector("#pair")
+            assert b.is_hidden("#book") and b.is_disabled("#send") and "지났거나" in b.inner_text("#match")
+            b.goto(invite)
+            b.click('.hours button[value$="T20"]')
+            b.clock.set_fixed_time(clock.at + timedelta(hours=21))
+            b.click("#send")
+            assert b.is_disabled("#send") and b.is_hidden("#keep")
         finally:
             browser.close()

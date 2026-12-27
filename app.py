@@ -165,7 +165,7 @@ def forecast(now, spot):
     days = []
     for offset in range(2):
         day = now.date() + timedelta(days=offset)
-        values = [sites[spot].get(f"{day}T{hour}:00") if offset or hour >= now.hour else None
+        values = [sites[spot].get(f"{day}T{hour}:00") if offset or hour > now.hour else None
                   for hour in range(19, 24)]
         days.append((day, values, min((x for x in values if x is not None), default=None)))
     return days, updated, stale
@@ -225,7 +225,7 @@ def index(place=None, section=None):
         ctx.update(route=route)
         days, updated, stale = forecast(now, spot)
         slots = [(day, hour, cloud) for day, values, _ in days for hour, cloud in enumerate(values, 19)
-                 if cloud is not None and not stale and (day > now.date() or hour > now.hour)]
+                 if cloud is not None and not stale]
         best = min(slots, key=lambda slot: slot[2], default=None)
         ctx.update(prior=prior, prior_stale=prior_stale, slots=slots, best=best, feature=feature, spot_id=spot, gap=feature in gaps,
                    days=days, updated=updated, stale=stale)
