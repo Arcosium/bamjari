@@ -285,6 +285,25 @@ function writePlan(plan,remove){
 }
 saved.hidden=false;
 saved.onclick=()=>{renderBook();book.showModal()};
+function watchOffer(show){
+  let offer="";
+  function read(){
+    if(!location.hash.startsWith("#free=") || location.hash===offer)return;
+    offer=location.hash;
+    show(offer);
+  }
+  read();
+  window.addEventListener("hashchange",read);
+}
+const retry=document.querySelector("#retry");
+if(retry)watchOffer(offer=>{
+  document.querySelector("#retry-hint").textContent="친구가 보낸 시간은 예보를 다시 받으면 확인할 수 있어요.";
+  retry.onclick=e=>{
+    e.preventDefault();
+    if(location.hash!==offer)history.replaceState(history.state,"",offer);
+    location.reload();
+  };
+});
 if(slot){
   slot.parentElement.hidden=false;
   const together=document.querySelector("#together"), single=document.querySelector("#single");
@@ -320,12 +339,12 @@ if(slot){
       incoming?"겹치는 시간이 없어요. 내 시간을 제안해 보세요.":mine.length+"개 선택 · 링크를 친구에게 보내세요.";
     return {mine,choice};
   }
-  function openOffer(){
-    incoming=location.hash.indexOf("#free=")===0;
+  function openOffer(hash){
+    incoming=!!hash;
     if(incoming){
       for(const dialog of document.querySelectorAll("dialog[open]"))dialog.close();
     }
-    const offered=incoming && location.hash.length<=145?location.hash.slice(6).split(","):[];
+    const offered=incoming && hash.length<=145?hash.slice(6).split(","):[];
     for(const button of hours){
       const friend=offered.includes(button.value);
       button.classList.toggle("friend",friend);
@@ -360,7 +379,7 @@ if(slot){
     save.click();
   };
   openOffer();
-  window.addEventListener("hashchange",openOffer);
+  watchOffer(openOffer);
   document.querySelector("#invite").onclick=()=>share.click();
   slot.onchange=()=>{missingTime=false;compareTime()};
   better.onclick=()=>{slot.value=best.value;compareTime()};

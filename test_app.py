@@ -398,18 +398,24 @@ def test_night_js_syntax():
     subprocess.run(["acorn", "--ecma2017", "--silent", Path(__file__).parent / "static/night.js"], check=True)
 
 
-def test_saved_plan_browser(client, monkeypatch, clock):
+@pytest.fixture
+def serve(client):
     from urllib.parse import urlsplit
-    playwright = pytest.importorskip("playwright.sync_api")
-    tomorrow = clock.at.date() + timedelta(days=1)
-    values = [1, 8, 11, 50, 90]
-    days = [(clock.at.date(), [None]*5, None), (tomorrow, values, 1)]
-    monkeypatch.setattr(app, "forecast", lambda *args: (days, clock.at, False))
 
     def serve(route):
         url = urlsplit(route.request.url)
         response = client.get(url.path + "?" + url.query)
         route.fulfill(status=response.status_code, content_type=response.content_type, body=response.data)
+
+    return serve
+
+
+def test_saved_plan_browser(serve, monkeypatch, clock):
+    playwright = pytest.importorskip("playwright.sync_api")
+    tomorrow = clock.at.date() + timedelta(days=1)
+    values = [1, 8, 11, 50, 90]
+    days = [(clock.at.date(), [None]*5, None), (tomorrow, values, 1)]
+    monkeypatch.setattr(app, "forecast", lambda *args: (days, clock.at, False))
 
     with playwright.sync_playwright() as pw:
         browser = pw.chromium.launch()
@@ -514,17 +520,11 @@ def test_saved_plan_browser(client, monkeypatch, clock):
             browser.close()
 
 
-def test_two_photographers(client, monkeypatch, clock):
-    from urllib.parse import urlsplit
+def test_two_photographers(serve, monkeypatch, clock):
     playwright = pytest.importorskip("playwright.sync_api")
     tomorrow = clock.at.date() + timedelta(days=1)
     days = [(clock.at.date(), [None]*5, None), (tomorrow, [0, 30, 5, 5, None], 0)]
     monkeypatch.setattr(app, "forecast", lambda *args: (days, clock.at, False))
-
-    def serve(route):
-        url = urlsplit(route.request.url)
-        response = client.get(url.path + "?" + url.query)
-        route.fulfill(status=response.status_code, content_type=response.content_type, body=response.data)
 
     url = "https://example.test/place/tower?view=wall"
     with playwright.sync_playwright() as pw:
@@ -548,6 +548,7 @@ def test_two_photographers(client, monkeypatch, clock):
             assert b.locator(".hours .friend").count() == 3 and b.is_hidden("#single")
             b.click('.hours button[value$="T19"]')
             assert "겹치는 시간이 없어요" in b.inner_text("#match") and b.is_hidden("#keep")
+            assert b.inner_text("#send") == "내 시간 제안하기"
             b.click("#send")
             assert b.evaluate("window.shared") == url + "#free=2026-12-27T19"
             for h in [20, 22, 21]:
@@ -571,3 +572,94 @@ def test_two_photographers(client, monkeypatch, clock):
             assert b.is_disabled("#send") and b.is_hidden("#keep")
         finally:
             browser.close()
+
+
+@pytest.fixture
+def offer_page(serve, clock, monkeypatch):
+    playwright = pytest.importorskip("playwright.sync_api")
+    clock.at = clock.at.replace(hour=18)
+    days = [(clock.at.date() + timedelta(days=i), [1, 8, 11, 50, 90], 1) for i in (0, 1)]
+    monkeypatch.setattr(app, "forecast", lambda *args: (days, clock.at, False))
+
+    with playwright.sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page()
+            page.set_default_timeout(3000)
+            page.route("**/*", serve)
+            page.clock.set_fixed_time(clock.at.replace(year=2024))
+            page.add_init_script("Object.defineProperty(navigator,'share',{value:data=>window.shared=data.url})")
+            yield page, "https://example.test/place/tower?view=wall"
+        finally:
+            browser.close()
+
+
+def test_offer_navigation(offer_page):
+    p, url = offer_page
+    p.goto(url)
+    assert p.inner_text("#together") == "둘이 시간 맞추기"
+    p.click("#together")
+    assert p.inner_text("#together") == "한 시간만 고르기"
+    hours = p.locator(".hours button")
+    for button in hours.all():
+        button.click()
+    p.focus(".skip")
+    p.keyboard.press("Enter")
+    p.wait_for_url(url + "#main")
+    assert p.is_visible("#pair") and p.inner_text("#send") == "가능한 시간 보내기"
+    assert "친구 가능" not in hours.first.get_attribute("aria-label")
+    p.click("#share")
+    invite = p.evaluate("window.shared")
+    assert invite == url + "#free=" + ",".join(b.get_attribute("value") for b in hours.all())
+    assert len(invite) - len(url) == 145
+    p.goto(invite)
+    p.wait_for_selector(".friend")
+    assert p.locator(".hours .friend").count() == 10
+    assert hours.first.get_attribute("aria-label") == "2026-12-26 19시 구름 1% 친구 가능"
+    hours.first.click()
+    for anchor in ("#plan", "#time", "#main"):
+        p.goto(url + anchor)
+        assert p.is_visible("#pair") and p.get_attribute("#keep", "value") == "2026-12-26T19"
+    p.goto(invite)
+    assert p.inner_text("#send") == "이 시간으로 답장"
+    assert p.locator('.hours [aria-pressed="true"].friend').count() == 1
+    p.click('.weather button[value="2026-12-26T21"]')
+    assert p.is_hidden("#pair") and p.input_value("#slot") == "2026-12-26T21"
+    p.click("#save")
+    p.click("#book form button")
+    p.click("#together")
+    p.click("#saved")
+    p.locator("#plans a").evaluate("a=>a.addEventListener('click',e=>e.preventDefault())")
+    p.click("#plans a")
+    assert p.is_hidden("#pair") and p.input_value("#slot") == "2026-12-26T21"
+
+
+def test_offer_retry(offer_page, monkeypatch):
+    p, url = offer_page
+    invite = url + "#free=2026-12-26T19,2026-12-26T20"
+    with monkeypatch.context() as offline:
+        offline.setattr(app, "forecast", lambda *args: ([], None, True))
+        p.goto(invite)
+        assert "친구" in p.inner_text("#time")
+        p.goto(url + "#main")
+    with p.expect_navigation():
+        p.click("text=다시 조회")
+    assert p.url == invite and p.is_visible("#pair") and p.locator(".friend").count() == 2
+
+
+@pytest.mark.parametrize("action", ["#send", "#keep"])
+def test_offer_reconfirm(offer_page, clock, action):
+    p, url = offer_page
+    p.goto(url + "#free=2026-12-26T19,2026-12-26T20")
+    for h in (19, 20):
+        p.click(f'.hours button[value="2026-12-26T{h}"]')
+    assert p.get_attribute("#keep", "value") == "2026-12-26T19"
+    p.clock.set_fixed_time(clock.at.replace(year=2024, hour=19, minute=0))
+    p.click(action)
+    assert p.is_visible("#pair") and p.get_attribute("#keep", "value") == "2026-12-26T20"
+    assert not p.evaluate("window.shared || localStorage.getItem('bamjari.plan')")
+    p.click(action)
+    if action == "#send":
+        assert p.evaluate("window.shared") == url + "&at=2026-12-26T20"
+    else:
+        assert p.is_visible("#book") and "2026-12-26 20시" in p.inner_text("#plans")

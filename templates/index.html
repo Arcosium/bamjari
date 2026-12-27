@@ -11,7 +11,7 @@
 {% if mode=='city' %}<link rel="canonical" href="{{url_for('place',place=focus,_external=True)}}">{% endif %}
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="{{url_for('static',filename='style.css',v=8)}}">
-<script defer src="{{url_for('static',filename='night.js',v=8)}}"></script>
+<script defer src="{{url_for('static',filename='night.js',v=9)}}"></script>
 {% macro navlink(href, text, selected) -%}
 <a href="{{href}}" {% if selected %}aria-current="page"{% endif %}>{{text}}</a>
 {%- endmacro %}
@@ -101,7 +101,7 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 </div>
 <noscript>약속을 저장하고 공유하려면 자바스크립트를 켜 주세요.</noscript>
 {% else %}<h2>지금은 시간을 고를 수 없어요</h2>
-<p role="status">새 예보를 받으면 약속을 잡을 수 있어요. <a class="credit" href="">다시 조회</a></p>{% endif %}
+<p role="status"><span id="retry-hint">새 예보를 받으면 약속을 잡을 수 있어요.</span> <a id="retry" class="credit" href="">다시 조회</a></p>{% endif %}
 {% if not best and request.args.get('at') %}<p role="status">공유한 시각의 예보를 확인할 수 없어요.</p>{% endif %}
 </div>
 </div>
