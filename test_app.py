@@ -340,6 +340,7 @@ def test_previous_week_independent_cache(client, monkeypatch, clock):
     for path in ("/", "/place/wall?view=tower"):
         page = client.get(path).text
         chart = page.split('class="weekly"')[1].split("</section>")[0]
+        assert "지난주 같은 기준으로 고른 곳" not in page
         assert chart.index("12.13 주간 1건") < chart.index("12.20 주간 2건")
         assert 'width:100.0%"></i><i style="width:0.0%' in chart
         assert "1건 → 0건" in chart and "낙산공원 동시 언급" in chart and "N서울타워 1건" in chart
@@ -348,6 +349,8 @@ def test_previous_week_independent_cache(client, monkeypatch, clock):
         clock.at += timedelta(days=1)
         page = client.get("/").text
         assert "1건 → 0건" in page and "주간 자료 갱신 실패 · 마지막 저장본" in page
+        assert ("2026-12-20 주간 · AI 답변 2건 · 마지막 저장본" in page) == (calls == 5)
+        assert "지난주 동시 언급은 1건 중 1건이에요. (마지막 저장본)" in page
         assert fetch.call_count == calls
     for _ in range(3):
         app.cache.clear()
@@ -663,3 +666,104 @@ def test_offer_reconfirm(offer_page, clock, action):
         assert p.evaluate("window.shared") == url + "&at=2026-12-26T20"
     else:
         assert p.is_visible("#book") and "2026-12-26 20시" in p.inner_text("#plans")
+
+
+def rank_week(*rows, day="2026-12-27", known=()):
+    return dict(question=dict(slug=app.QUESTION, status="active"), week_start=day,
+                entities=[dict(id=app.PLACES[k][2]) for k in known],
+                responses=[dict(status="ok", week_start=day,
+                                entities=[dict(id=app.PLACES[k][2], role="answer") for k in row.split()])
+                           for row in rows])
+
+
+def test_home_finds_separate_mentions_across_cities(client, monkeypatch):
+    monkeypatch.setenv("GENRANK_API_KEY", "test")
+    def show(*rows, path="/", known=()):
+        app.cache.clear()
+        monkeypatch.setattr(app, "fetch", Mock(return_value=rank_week(*rows, known=known)))
+        return client.get(path).text
+
+    rows = ("bridge tower", "beach beach", "tower bridge", "beach")
+    home = show(*rows)
+    assert 'data-url="/place/bridge?view=beach"' in home
+    assert '광안대교, 어디서 찍을까요?' in home
+    assert '함께 나온 답변은 0건' in home and '광안리 해수욕장 2건' in home
+    assert home.index('AI 답변 4건 대조하기') < home.index('무엇을 찍을까요?')
+    for path in ("/place/tower", "/?pick=tower", "/?view=wall"):
+        page = show(*rows, path=path)
+        assert 'data-scene="tower"' in page and '함께 나온 답변은 0건' not in page
+    assert "이 조합만" not in home
+    full = show("bridge tower", "beach", "tower wall eung ddp")
+    assert "서울·부산 4쌍 중 이 조합만" in full
+    assert 'data-spot="beach"' in show(*rows, "eung")
+    assert 'data-spot="eung"' in show(*rows, "eung", "bridge beach")
+    assert 'data-spot="wall"' in show("ddp", "wall")
+    for page in (show("tower", "bridge"), show("bridge beach", "tower eung")):
+        assert '함께 나온 답변은 0건' not in page and '따로 나온 조합을 찾지 못했어요' in page
+
+    assert 'data-spot="eung"' in show(*rows, path="/?from=spot")
+    assert "두 장소의 언급 수를 비교할 수 없어요" in show("tower")
+    assert "응봉산 팔각정 언급은 0건이에요" in show("tower", known=["eung"])
+    assert "N서울타워 언급은 0건이에요" in show("eung", known=["tower"])
+    assert "두 곳 모두 답변에 없어요" in show("ddp", known=["tower", "eung"])
+
+    # 언급 합계가 같으면 등록 순서, 다르면 촬영지 단독 건수가 아닌 합계로 고른다.
+    tied = ("tower bridge", "tower beach", "beach", "eung", "wall ddp")
+    assert 'data-spot="eung"' in show(*tied)
+    assert "이 조합만" not in show(*tied)
+    assert 'data-spot="eung"' in show(*tied, "tower wall")
+    assert 'data-spot="beach"' in show("bridge eung", "bridge eung", "bridge", "tower beach wall ddp")
+    other = show(*tied, path="/place/ddp?view=wall")
+    assert "두 장소가 함께 나온 답변 1건" in other and "따로 나온 조합을 찾지 못했어요" not in other
+
+
+def test_weekly_pick_follows_responses(client, monkeypatch):
+    monkeypatch.setenv("GENRANK_API_KEY", "test")
+    old = rank_week("tower bridge beach", "tower", "tower ddp", "wall", "wall", "eung", day="2026-12-20")
+    new = rank_week("tower wall bridge", "beach", "tower wall eung beach", "ddp wall", "")
+    new["cells_4w"] = True
+    monkeypatch.setattr(app, "fetch", Mock(side_effect=[new, old]))
+    page = client.get("/").text
+    assert "<h1>광안리해수욕장</h1>" in page and "따로 3건, 함께 나온 답변은 0건" in page
+    assert "지난주 동시 언급은 6건 중 1건이에요." in page
+    assert "N서울타워 촬영지 · 낙산공원 성곽길" in page
+    assert "2026-12-20 주간 답변 6건 중 N서울타워 3건, 성곽길 2건, 함께 언급 0건" in page
+
+
+def test_invite_with_evidence(offer_page, monkeypatch):
+    p, _ = offer_page
+    url = "https://example.test/place/bridge?view=beach"
+    monkeypatch.setenv("GENRANK_API_KEY", "test")
+    monkeypatch.setattr(app, "fetch", Mock(return_value=rank_week(
+        "tower wall bridge", "beach", "tower wall eung beach", "ddp wall", "")))
+    p.set_viewport_size({"width": 360, "height": 560})
+    p.goto(url)
+    assert p.locator(".finding + .planner").count() == 1
+    assert p.locator(".matrix .line span").all_text_contents() == ["●––––", "–●●––"]
+    rows = p.locator(".compare tbody tr")
+    assert rows.locator("td:last-child").all_text_contents() == ["1건", "2건", "1건", "0건"]
+    assert [a.get_attribute("href") for a in rows.locator("a").all()] == [
+        "/place/tower?view=eung#plan", "/place/tower?view=wall#plan",
+        "/place/ddp?view=wall#plan", "/place/bridge?view=beach#plan"]
+    assert p.locator(".compare .selected a").all_text_contents() == ["광안리 해수욕장 2건 ↗"]
+    invite = url + "#free=2026-12-26T19,2026-12-26T20"
+    p.goto(invite)
+    p.wait_for_selector(".friend")
+    assert p.locator(".planner + .finding").count() == 1
+    assert p.locator(".hours .friend").count() == 2
+    assert p.evaluate("document.querySelector('#time').getBoundingClientRect().top >= 0")
+    assert p.evaluate("document.querySelector('#send').getBoundingClientRect().bottom <= innerHeight + 1")
+    p.reload()
+    assert p.locator(".planner + .finding").count() == 1
+    p.goto(url + "&at=2026-12-26T20")
+    assert p.locator(".planner + .finding").count() == 1
+    assert p.input_value("#slot") == "2026-12-26T20"
+
+    app.cache.clear()
+    monkeypatch.setattr(app, "fetch", Mock(return_value=rank_week("bridge", "")))
+    monkeypatch.setattr(app, "forecast", lambda *args: ([], None, True))
+    p.goto(url)
+    assert p.locator(".matrix .line span").all_text_contents() == ["●–", "??"]
+    p.goto(invite)
+    p.wait_for_function("document.querySelector('#retry-hint').textContent.includes('친구')")
+    assert p.locator(".planner + .finding").count() == 1

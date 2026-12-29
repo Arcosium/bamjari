@@ -10,8 +10,8 @@
 <meta property="og:image" content="{{url_for('static',filename=mode ~ '.jpg',_external=True)}}">
 {% if mode=='city' %}<link rel="canonical" href="{{url_for('place',place=focus,_external=True)}}">{% endif %}
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="{{url_for('static',filename='style.css',v=8)}}">
-<script defer src="{{url_for('static',filename='night.js',v=9)}}"></script>
+<link rel="stylesheet" href="{{url_for('static',filename='style.css',v=10)}}">
+<script defer src="{{url_for('static',filename='night.js',v=11)}}"></script>
 {% macro navlink(href, text, selected) -%}
 <a href="{{href}}" {% if selected %}aria-current="page"{% endif %}>{{text}}</a>
 {%- endmacro %}
@@ -43,11 +43,11 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 <canvas aria-hidden="true"></canvas>
 <div class="wrap hero">
 {% if mode=='city' %}
-<p class="station"><svg width="18" height="20" viewBox="0 0 18 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M16 8Q16 12 9 19Q2 12 2 8a7 7 0 1 1 14 0Z"/><circle cx="9" cy="8" r="2.5"/></svg>{{spot.region}}　·　{{places[target][0]}} 촬영지</p>
+<p class="station"><svg width="18" height="20" viewBox="0 0 18 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M16 8Q16 12 9 19Q2 12 2 8a7 7 0 1 1 14 0Z"/><circle cx="9" cy="8" r="2.5"/></svg>{{places[target][0]}}, 어디서 찍을까요?</p>
 <h1>{{spot.name}}</h1>
 {% if spot_id=='wall' %}
 <p class="walk"><b>흥인지문</b><span>도보 약 20분 · 1km</span><b>낙산공원</b></p>
-{% else %}<p>{{'광안리 해변에 서세요.' if spot_id=='beach' else spot.via}}</p>{% endif %}
+{% else %}<p>{{'부산 광안리 해변에 서세요.' if spot_id=='beach' else spot.via}}</p>{% endif %}
 <div class="actions">{% if spot_id=='wall' %}<a class="go" href="https://map.kakao.com/link/search/흥인지문" target="_blank" rel="noopener">출발지 지도 ↗</a>{% else %}{{maplink(spot.name)}}{% endif %}
 {% if choices|length > 1 %}
 {% set other = choices[1] if feature==choices[0] else choices[0] %}
@@ -62,6 +62,57 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 </div></div>
 <div class="wrap sheet">
 {% if mode == 'city' %}
+{% if live and live.rows %}
+{% set pair = (target,spot_id) %}
+<section class="finding" aria-label="AI 답변 속 두 장소">
+<div class="evidence">
+<p class="muted">{{live.week}} 주간 · AI 답변 {{live.total}}건{% if failed %} · 마지막 저장본{% endif %}</p>
+{% if gap %}
+<h2>따로 {{live.counts[target]+live.counts[spot_id]}}건, 함께 나온 답변은 0건</h2>
+{% elif pair not in live.pairs %}<h2>두 장소의 언급 수를 비교할 수 없어요</h2>
+{% elif not live.counts[target] or not live.counts[spot_id] %}<h2>{% if not live.counts[target] and not live.counts[spot_id] %}두 곳 모두 답변에 없어요{% else %}{{places[target][0] if not live.counts[target] else spot.name}} 언급은 0건이에요{% endif %}</h2>
+{% else %}<h2>두 장소가 함께 나온 답변 {{live.pairs[pair]}}건</h2>{% endif %}
+{% if gap and unique %}<p>서울·부산 {{candidates|length}}쌍 중 이 조합만 그랬어요.</p>{% endif %}
+{% if home and not gap %}<p>이번 주에는 두 곳이 따로 나온 조합을 찾지 못했어요.</p>{% endif %}
+{% if prior and pair in prior.pairs and pair in live.pairs %}
+<p>지난주 동시 언급은 {{prior.total}}건 중 {{prior.pairs[pair]}}건이에요.{% if prior_stale %} (마지막 저장본){% endif %}</p>
+{% endif %}
+{{credit(source,'출처: GenRank.com')}}
+</div>
+<div class="matrix">
+{% for key in pair %}
+<div class="line"><b>{{'성곽길' if key=='wall' else places[key][0]}} {{live.counts[key] ~ '건' if key in live.counts else '집계 불가'}}</b>
+<span aria-hidden="true">{% for model, items in live.rows %}<i title="{{model}}">{{'●' if key in items else '–' if key in live.counts else '?'}}</i>{% endfor %}</span></div>
+{% endfor %}
+<p class="muted">한 열은 답변 하나, ●는 언급한 장소예요.</p>
+</div>
+<details class="proof">
+<summary>AI 답변 {{live.total}}건 대조하기{% if failed %} · 마지막 저장본{% endif %}</summary>
+<table><caption>{{live.week}} 주간 답변별 장소 언급</caption>
+{% set columns = ('tower','ddp','park','wall') if route else (target,'park','wall') if spot_id=='wall' else (target,spot_id) %}
+<thead><tr><th>답변</th>{% for key in columns %}<th>{% if route and key=='tower' %}N서울<wbr>타워{% elif route and key=='park' %}낙산<wbr>공원{% else %}{{'낙산공원' if key=='park' else '성곽길' if key=='wall' else places[key][0]}}{% endif %}</th>{% endfor %}</tr></thead>
+<tbody>{% for model, items in live.rows %}
+<tr><th scope="row">{{model}}</th>{% for key in columns %}<td{% if key in items %} class="found"{% endif %}>{{'집계 불가' if key not in live.counts else '언급' if key in items else '없음'}}</td>{% endfor %}</tr>
+{% endfor %}</tbody></table>
+<p class="muted">{% if route %}{{places[target][0]}} 언급 {{live.counts[target]}}건{% if (target,'park') in live.pairs %} 중 낙산공원은 {{live.pairs[target,'park']}}건, 별도 항목인 성곽길은 {{live.pairs[target,'wall']}}건입니다.{% else %}입니다.{% endif %} 두 명소를 모두 꼽아도 답변 한 건으로 셉니다. 함께 언급했다고 촬영지로 추천했다는 뜻은 아닙니다. {% endif %}{% if spot_id=='wall' %}낙산공원과 서울 낙산공원 성곽길은 별도로 셉니다.{% else %}두 장소가 같은 답변에 나왔는지 셉니다.{% endif %} 실제로 보이는지는 조망 자료로 확인했어요.</p>
+<table class="compare">
+<caption>어느 조합을 먼저 보여 줄까요? 두 장소가 각각 나왔지만 함께 나온 적은 없는 조합 중 언급 수 합계가 가장 큰 곳부터 보여 드려요.</caption>
+<thead><tr><th>촬영 대상</th><th>촬영지</th><th>함께 언급</th></tr></thead>
+<tbody>{% for t,v in candidates %}
+<tr{% if (t,v)==pair %} class="selected"{% endif %}><th scope="row">{{places[t][0]}} {{live.counts[t] ~ '건' if t in live.counts else '미집계'}}</th>
+<td><a href="{{url_for('place',place=t,view=v,_anchor='plan')}}">{{'성곽길' if v=='wall' else places[v][0]}} {{live.counts[v] ~ '건' if v in live.counts else '미집계'}} ↗</a></td>
+<td>{{live.pairs[t,v] ~ '건' if (t,v) in live.pairs else '미집계'}}</td></tr>
+{% endfor %}</tbody></table>
+{% if last_pick %}
+{% set t,v = last_pick %}
+<p class="muted">지난주 같은 기준으로 고른 곳{% if prior_stale %} (마지막 저장본){% endif %}</p>
+<strong>{{places[t][0]}} 촬영지 · {{views[v].name}}</strong>
+<p>{{prior.week}} 주간 답변 {{prior.total}}건 중 {{places[t][0]}} {{prior.counts[t]}}건, {{'성곽길' if v=='wall' else places[v][0]}} {{prior.counts[v]}}건, 함께 언급 {{prior.pairs[t,v]}}건</p>
+{% endif %}
+{{credit(source,'GenRank.com 답변 원문')}}
+</details>
+</section>
+{% endif %}
 <div class="planner">
 <section class="picker">
 <div class="heading"><h2>{{'어디서 찍나요?' if reverse else '무엇을 찍을까요?'}}</h2>
@@ -110,32 +161,13 @@ https://www.genrank.com/ko-kr/e/{{ (live.slugs[key] if live and live.slugs and k
 <h2>{{'한 길에서 찍는 두 야경' if spot_id=='wall' else places[target][0] ~ ' 촬영 방향'}}</h2>
 <p>{{spot.text}}</p>
 {{credit(spot.source,'조망 근거')}}
-{% if live %}　{{credit(source,'출처: GenRank.com')}}{% else %}<p class="muted">{{'API 갱신 실패' if failed else 'API 미연결'}} · 공개 순위와 조망 자료를 보여 드려요.</p>{% endif %}
+{% if not live %}<p class="muted">{{'API 갱신 실패' if failed else 'API 미연결'}} · 공개 순위와 조망 자료를 보여 드려요.</p>{% endif %}
 {% if route %}
 <p class="tag">{{live.week}} 주간 · AI 답변 {{live.total}}건{% if failed %} · 마지막 저장본{% endif %}</p>
 <p>타워나 DDP를 꼽은 답변 {{route.total}}건 중 낙산공원은 {{route.park ~ '건' if route.park is not none else '집계 불가'}}, <strong>성곽길은 {{route.together}}건</strong>이에요.</p>
-{% else %}
-{% if gap %}
+{% elif gap and spot_id=='wall' %}
 <p class="tag">{{live.week}} 주간 · {{places[target][0]}} 언급 {{live.counts[target]}}건{% if failed %} · 마지막 저장본{% endif %}</p>
-{% if spot_id == 'wall' %}
 <p>{% if (target,'park') in live.pairs %}그중 낙산공원은 {{live.pairs[target,'park']}}건, 별도 항목인 성곽길은 0건이에요.{% else %}성곽길은 0건이고 낙산공원은 집계할 수 없어요.{% endif %} 성곽길에서 {{places[target][0]}}를 찍을 수 있어요.</p>
-{% else %}
-<p>두 장소를 함께 꼽은 답변은 0건이에요. {{spot.name}}에서 {{places[target][0]}}를 찍을 수 있어요.</p>
-{% endif %}
-{% elif live and (target,spot_id) in live.pairs %}<p class="tag">{{live.week}} 주간 · 두 곳 동시 언급 {{live.pairs[target,spot_id]}}건{% if failed %} · 마지막 저장본{% endif %}</p>{% endif %}
-{% endif %}
-{% if live and live.rows %}
-<details class="proof">
-<summary>AI 답변 {{live.total}}건 대조하기{% if failed %} · 마지막 저장본{% endif %}</summary>
-<table><caption>{{live.week}} 주간 답변별 장소 언급</caption>
-{% set columns = ('tower','ddp','park','wall') if route else (target,'park','wall') if spot_id=='wall' else (target,spot_id) %}
-<thead><tr><th>답변</th>{% for key in columns %}<th>{% if route and key=='tower' %}N서울<wbr>타워{% elif route and key=='park' %}낙산<wbr>공원{% else %}{{'낙산공원' if key=='park' else '성곽길' if key=='wall' else places[key][0]}}{% endif %}</th>{% endfor %}</tr></thead>
-<tbody>{% for model, items in live.rows %}
-<tr><th scope="row">{{model}}</th>{% for key in columns %}<td{% if key in items %} class="found"{% endif %}>{{'집계 불가' if key not in live.counts else '언급' if key in items else '없음'}}</td>{% endfor %}</tr>
-{% endfor %}</tbody></table>
-<p class="muted">{% if route %}{{places[target][0]}} 언급 {{live.counts[target]}}건{% if (target,'park') in live.pairs %} 중 낙산공원은 {{live.pairs[target,'park']}}건, 별도 항목인 성곽길은 {{live.pairs[target,'wall']}}건입니다.{% else %}입니다.{% endif %} 두 명소를 모두 꼽아도 답변 한 건으로 셉니다. 함께 언급했다고 촬영지로 추천했다는 뜻은 아닙니다. {% endif %}{% if spot_id=='wall' %}낙산공원과 서울 낙산공원 성곽길은 별도로 셉니다.{% else %}두 장소가 같은 답변에 나왔는지 셉니다.{% endif %} 실제로 보이는지는 조망 자료로 확인했어요.</p>
-{{credit(source,'GenRank.com 답변 원문')}}
-</details>
 {% endif %}
 </div>
 <div class="weather">

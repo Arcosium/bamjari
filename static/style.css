@@ -36,6 +36,7 @@ nav a{display:flex;align-items:center;justify-content:center;font-weight:bold;mi
 canvas{position:absolute;left:0;top:0;width:100%;height:100%;z-index:-1}
 .hero{padding:40px 0 62px}
 .hero p{font-weight:bold;text-shadow:0 1px 4px #071114,0 0 8px #071114}
+.hero .station{font-size:1.35rem}
 .hero p:first-child{color:var(--accent)}
 .walk{max-width:380px}
 .walk span{flex:1;display:flex;align-items:center;font-weight:400;font-size:.94rem}
@@ -44,9 +45,23 @@ canvas{position:absolute;left:0;top:0;width:100%;height:100%;z-index:-1}
 .go,.credit,.alternate,.swap{display:inline-flex;align-items:center;min-height:44px}
 .go{justify-content:center;font-weight:bold;border:1px solid #8595a5;min-width:132px;border-radius:7px;font-size:1rem}
 .go:hover{background:var(--ink);color:white}
-.actions .go{border-color:#bac5cb;background:rgba(12,24,36,.62)}
+[data-mode=city] .actions .go{border-color:transparent;background:var(--peach);color:var(--ink)}
+[data-mode=city] .actions .go:hover{background:white}
 .actions .go:hover{background:white;color:var(--ink)}
 .alternate{margin-left:24px;color:white;font-weight:bold;font-size:1rem;text-shadow:0 1px 4px #071114,0 0 8px #071114}
+.finding{display:flex;flex-wrap:wrap;justify-content:space-between;padding:28px 0 14px;border-bottom:1px solid var(--line)}
+.evidence,.matrix{width:46.5%}
+.evidence h2{margin:6px 0 9px;font-size:1.75rem}
+.line,.line span{display:flex;align-items:center}
+.line span{flex:1;color:var(--accent);font-size:1.2rem}
+.line i{text-align:center;flex:1;font-style:normal}
+.line b{width:46%;letter-spacing:-.04em}
+.line{border-bottom:1px solid var(--line);min-height:44px}
+.matrix p{margin-top:10px}
+.proof{width:100%}
+.compare a{display:inline-flex;align-items:center;min-height:44px;text-decoration:underline;text-underline-offset:4px}
+.compare td{padding:0}
+.compare .selected{background:#ffebe2}
 .sheet{padding-bottom:26px}
 .heading{min-height:44px;flex-wrap:wrap}
 .heading span,.swap,.tag,.credit,.notes,footer,.muted,caption{font-size:.94rem}
@@ -157,7 +172,7 @@ body{font-size:16px}
 [data-mode=city] .hero{padding:20px 0 24px}
 h1{font-size:1.8rem;font-size:clamp(26px,7.5vw,40px);margin:6px 0 10px}
 .walk span{font-size:.8rem}
-.hero .station{max-width:100%;font-size:.87rem;word-spacing:-.03rem}
+.hero .station{max-width:100%;font-size:1rem;word-spacing:-.03rem}
 .hero .walk{max-width:278px;font-size:.9rem}
 [data-night] .options a{min-width:0;padding:6px 2px;font-size:.86rem}
 [data-night] .options{flex-wrap:nowrap}
@@ -180,6 +195,13 @@ h3,.discovery h2{font-size:1.3rem}
 .schedule button{padding:0 8px}
 .discovery{padding-top:24px}
 .discovery h2{margin-bottom:10px}
+.finding{padding:18px 0 6px}
+.evidence,.matrix{width:100%}
+.evidence h2{font-size:1.23rem}
+.line b{font-size:.93rem;width:49%}
+.line{min-height:36px}
+.matrix p{font-size:.83rem}
+.compare th:last-child{width:22%}
 .proof table{font-size:.83rem;table-layout:fixed}
 .proof th:first-child{width:30%}
 .weather th,.weather td{font-size:.91rem}

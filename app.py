@@ -185,7 +185,6 @@ def index(place=None, section=None):
         focus = place or request.args.get("pick", options[0])
         if focus not in options:
             abort(404)
-        choices = VIEWS[focus]["targets"] if reverse else [v for v in VIEWS if focus in VIEWS[v]["targets"]]
         data, failed = None, False
         if os.getenv("GENRANK_API_KEY"):
             sunday = now.date() - timedelta(days=(now.weekday()+1) % 7)
@@ -203,15 +202,27 @@ def index(place=None, section=None):
                 prior, prior_stale = cached("prior", last, lambda: mentions(last), 86400)
             if not prior or prior["week"] != last or prior["major"] != data["major"]:
                 prior = None
+        home = not place and not reverse and "pick" not in request.args and "view" not in request.args
+        candidates = [(t, v) for v, spot in VIEWS.items() for t in spot["targets"]]
+
+        def discoveries(week):
+            if not week:
+                return []
+            counts = week["counts"]
+            eligible = [(t, v) for t, v in candidates
+                        if counts.get(t) and counts.get(v) and week["pairs"].get((t, v)) == 0]
+            return sorted(eligible, key=lambda pair: counts[pair[0]] + counts[pair[1]], reverse=True)
+
+        separate = discoveries(data)
+        if home and separate:
+            focus = separate[0][0]
+        choices = VIEWS[focus]["targets"] if reverse else [v for t, v in candidates if t == focus]
         if data:
             def relevance(k):
                 pair = (k, focus) if reverse else (focus, k)
                 return data["pairs"].get(pair, -1), data["counts"].get(k, -1)
             choices = sorted(choices, key=relevance, reverse=True)
-        # 같은 답변에 안 나온 조망 조합을 먼저 소개하고 목록 순서는 그대로 둔다.
-        gaps = []
-        if data and data["counts"].get(focus):
-            gaps = [k for k in choices if relevance(k)[0] == 0 and data["counts"].get(k)]
+        gaps = [t if reverse else v for t, v in separate if (v if reverse else t) == focus]
         feature = request.args.get("view", (gaps or choices)[0])
         if feature not in choices:
             abort(404)
@@ -227,7 +238,10 @@ def index(place=None, section=None):
         slots = [(day, hour, cloud) for day, values, _ in days for hour, cloud in enumerate(values, 19)
                  if cloud is not None and not stale]
         best = min(slots, key=lambda slot: slot[2], default=None)
-        ctx.update(prior=prior, prior_stale=prior_stale, slots=slots, best=best, feature=feature, spot_id=spot, gap=feature in gaps,
+        unique = len(separate) == 1 and all(pair in data["pairs"] for pair in candidates)
+        ctx.update(home=home, candidates=candidates, unique=unique, prior=prior, prior_stale=prior_stale,
+                   last_pick=next(iter(discoveries(prior)), None),
+                   slots=slots, best=best, feature=feature, spot_id=spot, gap=feature in gaps,
                    days=days, updated=updated, stale=stale)
         previous = request.args.get("previous")
         title = VIEWS[focus]["name"] + "에서 보이는 곳" if reverse else PLACES[focus][0] + " 전망 명소"

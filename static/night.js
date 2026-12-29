@@ -285,16 +285,27 @@ function writePlan(plan,remove){
 }
 saved.hidden=false;
 saved.onclick=()=>{renderBook();book.showModal()};
+function prioritizePlanner(){
+  const planner=document.querySelector(".finding + .planner");
+  if(planner)planner.parentNode.insertBefore(planner,planner.previousElementSibling);
+}
 function watchOffer(show){
   let offer="";
-  function read(){
+  function read(event){
     if(!location.hash.startsWith("#free=") || location.hash===offer)return;
     offer=location.hash;
+    prioritizePlanner();
     show(offer);
+    if(event){
+      const time=document.querySelector("#time");
+      const box=time.getBoundingClientRect();
+      if(box.top<0 || box.bottom>innerHeight)time.scrollIntoView(false);
+    }
   }
   read();
   window.addEventListener("hashchange",read);
 }
+if(new URLSearchParams(location.search).has("at"))prioritizePlanner();
 const retry=document.querySelector("#retry");
 if(retry)watchOffer(offer=>{
   document.querySelector("#retry-hint").textContent="친구가 보낸 시간은 예보를 다시 받으면 확인할 수 있어요.";
